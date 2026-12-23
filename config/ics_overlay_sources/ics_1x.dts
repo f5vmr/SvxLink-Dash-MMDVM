@@ -23,7 +23,7 @@
              * Port 1 TX/PTT is on this MCP23017:
              *   TX_1 = MCP23017 offset 10, old-style GPIO506, active high
              */
-            mcp27: gpio@27 {
+            mcp20: gpio@20 {
                 compatible = "mcp23017";
                 reg = <0x20>;
                 gpio-controller;
