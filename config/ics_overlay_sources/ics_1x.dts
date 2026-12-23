@@ -14,7 +14,7 @@
             #size-cells = <0>;
 
             /*
-             * MCP23017 @ 0x27 — ICS 1x extended GPIO
+             * MCP23017 @ 0x20 — ICS 1x extended GPIO
              *
              * Port 1 RX/COS and CTCSS input are Raspberry Pi native GPIOs:
              *   RX_1 / COS   = Raspberry Pi GPIO26, active low
@@ -25,7 +25,7 @@
              */
             mcp27: gpio@27 {
                 compatible = "mcp23017";
-                reg = <0x27>;
+                reg = <0x20>;
                 gpio-controller;
                 #gpio-cells = <2>;
                 #address-cells = <0>;
