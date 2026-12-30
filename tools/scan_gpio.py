@@ -29,7 +29,7 @@ def main():
 
     print(
         f"Wrote {line_count} GPIO choices "
-        "to /opt/dashboard/config/gpio_lines.json"
+        "to /opt/svxlink-dash-mmdvm/config/gpio_lines.json"
     )
 
 

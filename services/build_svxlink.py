@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Primary build orchestration service for SvxLink-Dash-V4.1.
+Primary build orchestration service for SvxLink-Dash-MMDVM.
 
 This module coordinates:
 - model validation
@@ -178,43 +178,6 @@ def render_all(model):
 # =========================================================
 
 
-def render_motd_script(model):
-    callsign = get_primary_callsign(model)
-
-    return f"""#!/bin/sh
-
-uname -snrvm
-TERM=linux toilet -F metal {callsign}-SVX
-/usr/bin/vcgencmd measure_temp
-
-## This file gives the login screen of a Raspberry Pi a new look
-## 09092026 - 4.0
-"""
-
-
-def deploy_motd_script(content):
-    tmp_path = Path("/tmp/10-uname")
-
-    tmp_path.write_text(content, encoding="utf-8")
-
-    subprocess.run(
-        [
-            "sudo",
-            "install",
-            "-o", "root",
-            "-g", "root",
-            "-m", "755",
-            str(tmp_path),
-            "/etc/update-motd.d/10-uname",
-        ],
-        check=True,
-    )
-
-    tmp_path.unlink(missing_ok=True)
-
-    return "/etc/update-motd.d/10-uname"
-
-
 def ensure_language_pack(model):
     language = (
         model.get("language", {}).get("default")
@@ -234,7 +197,6 @@ def ensure_language_pack(model):
 
     subprocess.run(
         [
-            "sudo",
             "git",
             "clone",
             repo_url,
@@ -377,10 +339,6 @@ def build_svxlink_configuration(
     try:
         deployed = deploy_rendered_files(rendered)
 
-        result["rendered_files"] = deployed
-        motd_script = render_motd_script(model)
-        motd_path = deploy_motd_script(motd_script)
-        deployed.append(motd_path)
         result["rendered_files"] = deployed
         
         node_info_path = write_node_info_json(model)

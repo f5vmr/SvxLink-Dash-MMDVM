@@ -8,7 +8,7 @@ from pathlib import Path
 import gpiod
 
 
-MODEL_FILE = Path("/opt/dashboard/config/node_model.json")
+MODEL_FILE = Path("/opt/svxlink-dash-mmdvm/config/node_model.json")
 LINE_NAME = "PCM_PDWN"
 REQUIRED_PROFILES = {"ics_4x", "ics_8x"}
 

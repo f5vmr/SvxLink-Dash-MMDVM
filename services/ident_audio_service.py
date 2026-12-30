@@ -5,7 +5,7 @@ import tempfile
 from werkzeug.datastructures import FileStorage
 
 
-IDENT_SOUND_DIR = Path("/var/lib/svxlink-dash/sounds/idents")
+IDENT_SOUND_DIR = Path("/var/lib/svxlink-dash-mmdvm/sounds/idents")
 
 
 def safe_ident_name(name):

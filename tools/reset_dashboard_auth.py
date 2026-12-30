@@ -11,7 +11,7 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 
 
-MODEL_FILE = Path("/opt/dashboard/config/node_model.json")
+MODEL_FILE = Path("/opt/svxlink-dash-mmdvm/config/node_model.json")
 
 
 def main():

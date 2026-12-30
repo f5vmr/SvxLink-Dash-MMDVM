@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Platform detection and profile selection for SvxLink-Dash-V4.1.
+Platform detection and profile selection for SvxLink-Dash-MMDVM.
 """
 
 from pathlib import Path

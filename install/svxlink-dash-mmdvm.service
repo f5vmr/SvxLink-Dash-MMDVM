@@ -1,5 +1,5 @@
 [Unit]
-Description=SvxLink-Dash-V4.1 Web Configuration Dashboard
+Description=SvxLink-Dash-MMDVM Web Configuration Dashboard
 After=network.target svxlink.service
 Wants=network.target
 
@@ -7,8 +7,8 @@ Wants=network.target
 Type=simple
 User=svxlink
 Group=svxlink
-WorkingDirectory=/opt/dashboard
-ExecStart=/usr/bin/python3 /opt/dashboard/app.py
+WorkingDirectory=/opt/svxlink-dash-mmdvm
+ExecStart=/usr/bin/python3 /opt/svxlink-dash-mmdvm/app.py
 Restart=on-failure
 RestartSec=5
 

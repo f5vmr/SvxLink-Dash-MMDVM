@@ -1,12 +1,30 @@
 #!/bin/bash
 set -eu
 
-REPO_URL="https://github.com/f5vmr/SvxLink-Dash-V4.1.git"
+REPO_URL="https://github.com/f5vmr/SvxLink-Dash-MMDVM.git"
 STREAMER_REPO_URL="https://github.com/f5vmr/Svxlink-Streamer.git"
 
-INSTALL_DIR="/opt/dashboard"
-BACKUP_ROOT="/var/backups/svxlink-dash"
+INSTALL_DIR="/opt/svxlink-dash-mmdvm"
+BACKUP_ROOT="/var/backups/svxlink-dash-mmdvm"
+DATA_DIR="/var/lib/svxlink-dash-mmdvm"
+SERVICE_NAME="svxlink-dash-mmdvm.service"
+INSTALL_STREAMER=0
+INSTALL_NETWORK_FAILSAFE=0
 
+for ARG in "$@"; do
+    case "$ARG" in
+        --with-streamer)
+            INSTALL_STREAMER=1
+            ;;
+        --with-network-failsafe)
+            INSTALL_NETWORK_FAILSAFE=1
+            ;;
+        *)
+            echo "ERROR: Unknown installer option: $ARG" >&2
+            exit 1
+            ;;
+    esac
+done
 SCRIPT_DIR="$(
     CDPATH= cd -- "$(dirname -- "$0")" &&
     pwd
@@ -17,12 +35,12 @@ SOURCE_DIR="$(
 )"
 
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
-STAGING_DIR="/opt/.svxlink-dashboard-v4-${TIMESTAMP}-$$"
+STAGING_DIR="/opt/.svxlink-dash-mmdvm-${TIMESTAMP}-$$"
 PREVIOUS_DIR=""
 EXISTING_RELEASE=""
 STREAMER_SOURCE_DIR=""
 
-echo "Installing SvxLink-Dash-V4.1..."
+echo "Installing SvxLink-Dash-MMDVM..."
 
 SOURCE_ORIGIN=""
 
@@ -30,12 +48,10 @@ cleanup_installer() {
     if [ -n "${STREAMER_SOURCE_DIR}" ] &&
        [ -d "${STREAMER_SOURCE_DIR}" ]; then
         rm -rf -- "${STREAMER_SOURCE_DIR}"
-
     fi
 }
 
 trap cleanup_installer EXIT
-
 
 if [ -f "$SOURCE_DIR/.git/config" ]; then
     SOURCE_ORIGIN="$(
@@ -48,11 +64,11 @@ if [ -f "$SOURCE_DIR/.git/config" ]; then
 fi
 
 case "$SOURCE_ORIGIN" in
-    *"/SvxLink-Dash-V4.0.git"|*"/SvxLink-Dash-V4.0"|\
-    *"/SvxLink-Dash-V4.1.git"|*"/SvxLink-Dash-V4.1")
+    *"/f5vmr/SvxLink-Dash-MMDVM.git"|\
+    *"/f5vmr/SvxLink-Dash-MMDVM")
         ;;
     *)
-        echo "ERROR: The installer source is not a recognised V4.x checkout." >&2
+        echo "ERROR: The installer source is not a recognised SvxLink-Dash-MMDVM checkout." >&2
         echo "Source: $SOURCE_DIR" >&2
         echo "Origin: ${SOURCE_ORIGIN:-not detected}" >&2
         exit 1
@@ -78,20 +94,9 @@ if [ -e "$INSTALL_DIR" ]; then
     fi
 
     case "$EXISTING_ORIGIN" in
-        *"/SvxLink-Dash-V3.git"|*"/SvxLink-Dash-V3")
-            EXISTING_RELEASE="V3"
-            ;;
-        *"/SvxLink-Dash-V3.0.git"|*"/SvxLink-Dash-V3.0")
-            EXISTING_RELEASE="V3.0"
-            ;;
-        *"/SvxLink-Dash-V3.1.git"|*"/SvxLink-Dash-V3.1")
-            EXISTING_RELEASE="V3.1"
-            ;;
-        *"/SvxLink-Dash-V4.0.git"|*"/SvxLink-Dash-V4.0")
-            EXISTING_RELEASE="V4.0"
-            ;;
-        *"/SvxLink-Dash-V4.1.git"|*"/SvxLink-Dash-V4.1")
-            EXISTING_RELEASE="V4.1"
+        *"/f5vmr/SvxLink-Dash-MMDVM.git"|\
+        *"/f5vmr/SvxLink-Dash-MMDVM")
+            EXISTING_RELEASE="MMDVM"
             ;;
         *)
             echo "ERROR: Unrecognised existing dashboard installation." >&2
@@ -105,75 +110,57 @@ fi
 
 apt update
 
-apt install -y git python3 python3-flask python3-jinja2 python3-werkzeug sox device-tree-compiler gpiod python3-libgpiod
-if [ ! -d /opt ]; then
-    mkdir -p /opt
-fi
+apt install -y \
+    git \
+    python3 \
+    python3-flask \
+    python3-jinja2 \
+    python3-werkzeug \
+    sox
 
-# Disable the legacy gpiochip4 compatibility alias when present.
-GPIOCHIP4_RULE_FOUND=0
+mkdir -p /opt
 
-for GPIOCHIP4_RULE_DIR in \
-    /etc/udev/rules.d \
-    /run/udev/rules.d \
-    /usr/lib/udev/rules.d \
-    /lib/udev/rules.d
-do
-    if [ -f "$GPIOCHIP4_RULE_DIR/60-gpiochip4.rules" ]; then
-        GPIOCHIP4_RULE_FOUND=1
+#-----------------------
+# Optional Svxlink-Streamer
+#-----------------------
+
+if [ "$INSTALL_STREAMER" -eq 1 ]; then
+    STREAMER_SOURCE_DIR="/opt/.svxlink-streamer-${TIMESTAMP}-$$"
+
+    echo "Installing Svxlink-Streamer..."
+
+    if ! git clone \
+        --depth 1 \
+        "$STREAMER_REPO_URL" \
+        "$STREAMER_SOURCE_DIR"
+    then
+        echo "ERROR: Could not clone Svxlink-Streamer." >&2
+        exit 1
     fi
-done
 
-if [ "$GPIOCHIP4_RULE_FOUND" -eq 1 ]; then
-    echo "Disabling the legacy gpiochip4 compatibility rule..."
-    install -d -m 0755 /etc/udev/rules.d
-    ln -sfn /dev/null /etc/udev/rules.d/60-gpiochip4.rules
-    udevadm control --reload-rules
-
-    # Remove only the compatibility symlink, never a real GPIO device.
-    if [ -L /dev/gpiochip4 ] && \
-       [ "$(readlink -f /dev/gpiochip4)" = "/dev/gpiochip0" ]; then
-        rm -- /dev/gpiochip4
-        echo "Removed /dev/gpiochip4 alias to gpiochip0."
+    if [ ! -x "$STREAMER_SOURCE_DIR/scripts/install.sh" ]; then
+        echo "ERROR: Svxlink-Streamer installer was not found." >&2
+        exit 1
     fi
+
+    if ! "$STREAMER_SOURCE_DIR/scripts/install.sh"; then
+        echo "ERROR: Svxlink-Streamer installation failed." >&2
+        exit 1
+    fi
+
+    rm -rf -- "$STREAMER_SOURCE_DIR"
+    STREAMER_SOURCE_DIR=""
+
+    echo "Svxlink-Streamer installed."
+else
+    echo "Skipping optional Svxlink-Streamer installation."
 fi
 
 #-----------------------
-# Svxlink-Streamer
+# Dashboard deployment
 #-----------------------
 
-STREAMER_SOURCE_DIR="/opt/.svxlink-streamer-${TIMESTAMP}-$$"
-
-echo "Installing Svxlink-Streamer..."
-
-if ! git clone \
-    --depth 1 \
-    "$STREAMER_REPO_URL" \
-    "$STREAMER_SOURCE_DIR"
-then
-    echo "ERROR: Could not clone Svxlink-Streamer." >&2
-    rm -rf -- "$STREAMER_SOURCE_DIR"
-    exit 1
-fi
-
-if [ ! -x "$STREAMER_SOURCE_DIR/scripts/install.sh" ]; then
-    echo "ERROR: Svxlink-Streamer installer was not found." >&2
-    rm -rf -- "$STREAMER_SOURCE_DIR"
-    exit 1
-fi
-
-if ! "$STREAMER_SOURCE_DIR/scripts/install.sh"; then
-    echo "ERROR: Svxlink-Streamer installation failed." >&2
-    rm -rf -- "$STREAMER_SOURCE_DIR"
-    exit 1
-fi
-
-rm -rf -- "$STREAMER_SOURCE_DIR"
-STREAMER_SOURCE_DIR=""
-
-echo "Svxlink-Streamer installed."
-
-echo "Preparing a clean SvxLink-Dash V4.1 application tree..."
+echo "Preparing a clean SvxLink-Dash-MMDVM application tree..."
 
 git clone \
     --no-hardlinks \
@@ -183,170 +170,132 @@ git clone \
 git -C "$STAGING_DIR" remote set-url origin "$REPO_URL"
 
 if [ -n "$EXISTING_RELEASE" ]; then
-    BACKUP_DIR="$BACKUP_ROOT/${TIMESTAMP}-${EXISTING_RELEASE}-$$"
+    BACKUP_DIR="$BACKUP_ROOT/${TIMESTAMP}-$$"
 
     install -d \
         -o root \
         -g root \
-        -m 0755 \
+        -m 0700 \
         "$BACKUP_ROOT"
 
-    echo "Backing up the existing $EXISTING_RELEASE dashboard:"
+    echo "Stopping the existing dashboard..."
+
+    if systemctl is-active --quiet "$SERVICE_NAME"; then
+        systemctl stop "$SERVICE_NAME"
+        WAS_ACTIVE=1
+    else
+        WAS_ACTIVE=0
+    fi
+
+    echo "Backing up the existing dashboard:"
     echo "  $BACKUP_DIR"
 
-    cp -a \
-        "$INSTALL_DIR" \
-        "$BACKUP_DIR"
+    if ! cp -a "$INSTALL_DIR" "$BACKUP_DIR"; then
+        echo "ERROR: Dashboard backup failed." >&2
 
-    if [ ! -d "$BACKUP_DIR" ]; then
-        echo "ERROR: The existing dashboard backup could not be verified." >&2
+        if [ "$WAS_ACTIVE" -eq 1 ]; then
+            systemctl start "$SERVICE_NAME"
+        fi
+
         exit 1
     fi
 
-    systemctl stop svxlink-dash.service \
-        2>/dev/null ||
-        true
+    echo "Preserving existing runtime configuration..."
+
+    for CONFIG_FILE in \
+        node_model.json \
+        talkgroups.json \
+        gpio_lines.json
+    do
+        if [ -f "$BACKUP_DIR/config/$CONFIG_FILE" ]; then
+            if ! cp -a \
+                "$BACKUP_DIR/config/$CONFIG_FILE" \
+                "$STAGING_DIR/config/$CONFIG_FILE"
+            then
+                echo "ERROR: Could not preserve $CONFIG_FILE." >&2
+
+                if [ "$WAS_ACTIVE" -eq 1 ]; then
+                    systemctl start "$SERVICE_NAME"
+                fi
+
+                exit 1
+            fi
+        fi
+    done
+
+    for BACKUP_SUBDIR in config/backups backups
+    do
+        if [ -d "$BACKUP_DIR/$BACKUP_SUBDIR" ]; then
+            if ! mkdir -p "$STAGING_DIR/$BACKUP_SUBDIR" ||
+               ! cp -a \
+                   "$BACKUP_DIR/$BACKUP_SUBDIR/." \
+                   "$STAGING_DIR/$BACKUP_SUBDIR/"
+            then
+                echo "ERROR: Could not preserve $BACKUP_SUBDIR." >&2
+
+                if [ "$WAS_ACTIVE" -eq 1 ]; then
+                    systemctl start "$SERVICE_NAME"
+                fi
+
+                exit 1
+            fi
+        fi
+    done
 
     PREVIOUS_DIR="${INSTALL_DIR}.previous-${TIMESTAMP}-$$"
 
-    mv \
-        "$INSTALL_DIR" \
-        "$PREVIOUS_DIR"
+    if ! mv "$INSTALL_DIR" "$PREVIOUS_DIR"; then
+        echo "ERROR: Could not move the existing application." >&2
 
-    if ! mv "$STAGING_DIR" "$INSTALL_DIR"; then
-        mv "$PREVIOUS_DIR" "$INSTALL_DIR"
-        echo "ERROR: Could not activate the V4.1 application tree." >&2
+        if [ "$WAS_ACTIVE" -eq 1 ]; then
+            systemctl start "$SERVICE_NAME"
+        fi
+
         exit 1
     fi
 
-    if [ "$EXISTING_RELEASE" = "V4.0" ] ||
-       [ "$EXISTING_RELEASE" = "V4.1" ]; then
-        echo "Restoring the existing $EXISTING_RELEASE runtime configuration."
+    if ! mv "$STAGING_DIR" "$INSTALL_DIR"; then
+        mv "$PREVIOUS_DIR" "$INSTALL_DIR"
 
-        for CONFIG_FILE in \
-            node_model.json \
-            talkgroups.json \
-            gpio_lines.json
-        do
-            if [ -f "$BACKUP_DIR/config/$CONFIG_FILE" ]; then
-                cp -a \
-                    "$BACKUP_DIR/config/$CONFIG_FILE" \
-                    "$INSTALL_DIR/config/$CONFIG_FILE"
-            fi
-        done
+        echo "ERROR: Could not activate the new application tree." >&2
 
-        if [ -d "$BACKUP_DIR/config/backups" ]; then
-            cp -a \
-                "$BACKUP_DIR/config/backups" \
-                "$INSTALL_DIR/config/backups"
+        if [ "$WAS_ACTIVE" -eq 1 ]; then
+            systemctl start "$SERVICE_NAME"
         fi
 
-        if [ -d "$BACKUP_DIR/backups" ]; then
-            cp -a \
-                "$BACKUP_DIR/backups" \
-                "$INSTALL_DIR/backups"
-        fi
-    else
-        echo "The $EXISTING_RELEASE configuration remains available in:"
-        echo "  $BACKUP_DIR"
-        echo "The new dashboard will begin with a guided configuration."
+        exit 1
     fi
 else
+    echo "Deploying a fresh dashboard installation..."
     mv "$STAGING_DIR" "$INSTALL_DIR"
 fi
 
 chmod +x "$INSTALL_DIR/install/fix-permissions.sh"
 "$INSTALL_DIR/install/fix-permissions.sh"
 
-cp "$INSTALL_DIR/install/svxlink-dash.service" /etc/systemd/system/svxlink-dash.service
-chmod +x "$INSTALL_DIR/install/fix-permissions.sh"
-"$INSTALL_DIR/install/fix-permissions.sh"
-#-----------------------
-# ICS_preparatory stage
-#-----------------------
-ICS_HELPER_SOURCE="/opt/dashboard/install/svxlink_dashboard_ics_prepare"
-ICS_HELPER_DEST="/usr/local/sbin/svxlink_dashboard_ics_prepare"
-
-echo "Installing or updating SvxLink Dashboard ICS preparation helper..."
-
-if [ ! -f "$ICS_HELPER_SOURCE" ]; then
-    echo "ERROR: ICS preparation helper source not found:"
-    echo "       $ICS_HELPER_SOURCE"
-    exit 1
-fi
-
 install \
     -o root \
     -g root \
-    -m 0755 \
-    "$ICS_HELPER_SOURCE" \
-    "$ICS_HELPER_DEST"
-
-echo "Installed or updated $ICS_HELPER_DEST"
+    -m 0644 \
+    "$INSTALL_DIR/install/$SERVICE_NAME" \
+    "/etc/systemd/system/$SERVICE_NAME"
 
 #-----------------------
-# NanoPi preparation stage
+# Dashboard runtime directories
 #-----------------------
 
-NANOPI_HELPER_SOURCE="/opt/dashboard/install/svxlink_dashboard_nanopi_prepare"
-NANOPI_HELPER_DEST="/usr/local/sbin/svxlink_dashboard_nanopi_prepare"
-
-echo "Installing SvxLink Dashboard NanoPi preparation helper..."
-
-if [ ! -f "$NANOPI_HELPER_SOURCE" ]; then
-    echo "ERROR: NanoPi preparation helper source not found:"
-    echo "       $NANOPI_HELPER_SOURCE"
-    exit 1
-fi
-
-install \
-    -o root \
-    -g root \
-    -m 0755 \
-    "$NANOPI_HELPER_SOURCE" \
-    "$NANOPI_HELPER_DEST"
-
-echo "Installed or updated $NANOPI_HELPER_DEST"
-
-#-----------------------
-# SvxLink service-account preparation helper
-#-----------------------
-
-SERVICE_ACCOUNT_HELPER_SOURCE="/opt/dashboard/install/svxlink_dashboard_service_account_prepare"
-SERVICE_ACCOUNT_HELPER_DEST="/usr/local/sbin/svxlink_dashboard_service_account_prepare"
-
-if [ ! -f "$SERVICE_ACCOUNT_HELPER_SOURCE" ]; then
-    echo "ERROR: Service-account preparation helper source not found:"
-    echo "       $SERVICE_ACCOUNT_HELPER_SOURCE"
-    exit 1
-fi
-
-install \
-    -o root \
-    -g root \
-    -m 0755 \
-    "$SERVICE_ACCOUNT_HELPER_SOURCE" \
-    "$SERVICE_ACCOUNT_HELPER_DEST"
-
-"$SERVICE_ACCOUNT_HELPER_DEST" no-gpio
-
-echo "Prepared the SvxLink service account and C-Media HIDRAW access."
-
-#-----------------------
-# Svxlink-Dash Library files
-#-----------------------
-echo "Preparing SvxLink Dashboard runtime directories..."
+echo "Preparing SvxLink-Dash-MMDVM runtime directories..."
 
 install -d -o svxlink -g svxlink -m 0775 \
-    /var/lib/svxlink-dash \
-    /var/lib/svxlink-dash/sounds \
-    /var/lib/svxlink-dash/sounds/idents \
-    /var/lib/svxlink-dash/backups
+    "$DATA_DIR" \
+    "$DATA_DIR/sounds" \
+    "$DATA_DIR/sounds/idents" \
+    "$DATA_DIR/backups"
 #-----------------------
 # Configure sudo permissions
 #----------------------
 
-SUDOERS_FILE="/etc/sudoers.d/svxlink-dash"
+SUDOERS_FILE="/etc/sudoers.d/svxlink-dash-mmdvm"
 
 if [ -L "$SUDOERS_FILE" ]; then
     echo "ERROR: Refusing to replace symbolic sudoers path:" >&2
@@ -368,94 +317,118 @@ elif [ -e "$SUDOERS_FILE" ] && [ ! -f "$SUDOERS_FILE" ]; then
     exit 1
 fi
 
-cat > "$SUDOERS_FILE" <<'EOF'
-# SvxLink-Dash-V4.1 controlled service permissions
+SUDOERS_TMP="$(mktemp)"
+
+cat > "$SUDOERS_TMP" <<'EOF'
+# SvxLink-Dash-MMDVM controlled service permissions
 
 svxlink ALL=(root) NOPASSWD: \
+    /usr/bin/systemctl enable svxlink.service, \
     /usr/bin/systemctl restart svxlink.service, \
     /usr/bin/systemctl is-active svxlink.service, \
     /usr/bin/systemctl stop svxlink.service, \
     /usr/bin/systemctl start svxlink.service, \
-    /usr/bin/systemctl restart svxlink-dash.service, \
-    /usr/bin/systemctl is-active svxlink-dash.service, \
-    /usr/sbin/shutdown, \
-    /usr/bin/systemctl, \
-    /usr/bin/mkdir, \
-    /usr/bin/chown, \
-    /usr/bin/chmod, \
-    /usr/bin/git, \
-    /usr/bin/devcal, \
-    /usr/bin/systemd-run, \
-    /usr/bin/install, \
-    /usr/bin/pkill, \
-    /usr/local/sbin/svxlink_dashboard_ics_prepare, \
-    /usr/local/sbin/svxlink_dashboard_nanopi_prepare, \
-    /usr/local/sbin/svxlink_dashboard_service_account_prepare, \
-    /usr/bin/nmcli, \
-    /usr/bin/sh
+    /usr/bin/systemctl restart svxlink-dash-mmdvm.service, \
+    /usr/bin/systemctl is-active svxlink-dash-mmdvm.service, \
+    /usr/bin/systemd-run --on-active=2 /usr/bin/systemctl restart svxlink.service svxlink-dash-mmdvm.service, \
+    /usr/bin/systemd-run --on-active=8 --unit=svxlink-dash-mmdvm-reboot /usr/sbin/shutdown -r now, \
+    /usr/sbin/shutdown -r now, \
+    /usr/sbin/shutdown -h now, \
+    /usr/bin/nmcli
 EOF
 
+chmod 0440 "$SUDOERS_TMP"
 
-chmod 0440 "$SUDOERS_FILE"
-visudo -c -f "$SUDOERS_FILE"
-# Wifi install
-# -------------------------------------------------
-# Install network failsafe helper
-# -------------------------------------------------
-#
-#install -o root -g root -m 755 \
-#    network_failsafe.py \
-#    /opt/dashboard/services/network_failsafe.py
-#
-# -------------------------------------------------
-# Install systemd service
-# -------------------------------------------------
+if ! visudo -c -f "$SUDOERS_TMP"; then
+    rm -f "$SUDOERS_TMP"
+    echo "ERROR: Invalid dashboard sudoers configuration." >&2
+    exit 1
+fi
 
-cat > /etc/systemd/system/network-failsafe.service <<'EOF'
+install \
+    -o root \
+    -g root \
+    -m 0440 \
+    "$SUDOERS_TMP" \
+    "$SUDOERS_FILE"
+
+rm -f "$SUDOERS_TMP"
+
+echo "Installed SvxLink-Dash-MMDVM sudoers permissions."
+
+
+#-----------------------
+# Optional network failsafe
+#-----------------------
+
+if [ "$INSTALL_NETWORK_FAILSAFE" -eq 1 ]; then
+
+    echo "Installing optional network failsafe..."
+
+    apt install -y network-manager
+
+    install -d \
+        -o root \
+        -g root \
+        -m 0755 \
+        /usr/local/lib/svxlink-dash-mmdvm
+
+    install \
+        -o root \
+        -g root \
+        -m 0755 \
+        "$INSTALL_DIR/services/network_failsafe.py" \
+        /usr/local/lib/svxlink-dash-mmdvm/network_failsafe.py
+
+    if ! nmcli connection show Hotspot >/dev/null 2>&1; then
+
+        echo "Creating NetworkManager hotspot profile..."
+
+        nmcli connection add \
+            type wifi \
+            ifname "*" \
+            con-name Hotspot \
+            autoconnect no \
+            ssid svxlink \
+            802-11-wireless.mode ap \
+            802-11-wireless.band bg \
+            ipv4.method shared \
+            wifi-sec.key-mgmt wpa-psk \
+            wifi-sec.psk "$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
+
+        echo "Hotspot created with a generated password."
+        echo "Retrieve the password using:"
+        echo "  sudo nmcli --show-secrets connection show Hotspot"
+
+    else
+        echo "Preserving existing Hotspot configuration."
+    fi
+
+    cat > /etc/systemd/system/svxlink-dash-mmdvm-failsafe.service <<'EOF'
 [Unit]
-Description=SvxLink Dashboard Network Failsafe
+Description=SvxLink-Dash-MMDVM Network Failsafe
 After=NetworkManager.service
 Wants=NetworkManager.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /opt/dashboard/services/network_failsafe.py
+User=root
+ExecStart=/usr/bin/python3 /usr/local/lib/svxlink-dash-mmdvm/network_failsafe.py
 RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
-chmod 644 /etc/systemd/system/network-failsafe.service
-chown root:root /etc/systemd/system/network-failsafe.service
+    chmod 0644 /etc/systemd/system/svxlink-dash-mmdvm-failsafe.service
+    chown root:root /etc/systemd/system/svxlink-dash-mmdvm-failsafe.service
 
-# -------------------------------------------------
-# Enable failsafe service
-# -------------------------------------------------
+    systemctl daemon-reload
+    systemctl enable svxlink-dash-mmdvm-failsafe.service
 
-systemctl daemon-reload
-systemctl enable --now network-failsafe.service
-
-# -------------------------------------------------
-# Create hotspot profile
-# -------------------------------------------------
-
-echo "Creating NetworkManager hotspot profile..."
-
-nmcli connection add \
-    type wifi \
-    ifname wlan0 \
-    con-name Hotspot \
-    autoconnect no \
-    ssid svxlink || true
-
-nmcli connection modify Hotspot \
-    802-11-wireless.mode ap \
-    802-11-wireless.band bg \
-    ipv4.method shared \
-    wifi-sec.key-mgmt wpa-psk \
-    wifi-sec.psk "password" || true
-#end- Wifi profile
+else
+    echo "Skipping optional network failsafe installation."
+fi
 
 cat > /etc/logrotate.d/svxlink <<'EOF'
 /var/log/svxlink.log {
@@ -476,15 +449,36 @@ EOF
 chmod 644 /etc/logrotate.d/svxlink
 chown root:root /etc/logrotate.d/svxlink
 
-cp "$INSTALL_DIR/install/svxlink-dash.service" /etc/systemd/system/svxlink-dash.service
+#-----------------------
+# Final service activation
+#-----------------------
+
+echo "Activating SvxLink-Dash-MMDVM services..."
+
 systemctl daemon-reload
 systemctl enable svxlink.service
-systemctl enable svxlink-dash
-systemctl restart svxlink-dash
+systemctl enable "$SERVICE_NAME"
+
+if ! systemctl restart "$SERVICE_NAME"; then
+    echo "ERROR: Dashboard service failed to start." >&2
+
+    if [ -n "$PREVIOUS_DIR" ] && [ -d "$PREVIOUS_DIR" ]; then
+        echo "Previous application retained at:"
+        echo "  $PREVIOUS_DIR"
+    fi
+
+    exit 1
+fi
+
+if ! systemctl is-active --quiet "$SERVICE_NAME"; then
+    echo "ERROR: Dashboard service is not active." >&2
+    exit 1
+fi
 
 if [ -n "$PREVIOUS_DIR" ] && [ -d "$PREVIOUS_DIR" ]; then
     rm -rf -- "$PREVIOUS_DIR"
 fi
 
-echo "SvxLink-Dash installed."
+echo ""
+echo "SvxLink-Dash-MMDVM installed."
 echo "Open: http://<node-ip>:5000/"

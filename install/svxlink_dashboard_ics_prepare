@@ -80,7 +80,7 @@ EOF
 }
 install_asound_config() {
     PROFILE="$1"
-    SOURCE="/opt/dashboard/config/asound/asound_${PROFILE#ics_}.conf"
+    SOURCE="/opt/svxlink-dash-mmdvm/config/asound/asound_${PROFILE#ics_}.conf"
 
     if [ ! -f "$SOURCE" ]; then
         echo "ERROR: ALSA configuration not found: $SOURCE"
@@ -106,7 +106,7 @@ set_overlay() {
     esac
 
     (
-        SOURCE="/opt/dashboard/config/ics_overlay_sources/$OVERLAY.dts"
+        SOURCE="/opt/svxlink-dash-mmdvm/config/ics_overlay_sources/$OVERLAY.dts"
 
         if [ ! -f "$SOURCE" ]; then
             echo "ERROR: Overlay source not found: $SOURCE"
@@ -232,8 +232,8 @@ configure_audio_runtime() {
 
     case "$PROFILE" in
         ics_4x|ics_8x)
-            SCRIPT_SOURCE="/opt/dashboard/install/pcm1803_enable.py"
-            SERVICE_SOURCE="/opt/dashboard/install/pcm1803_enable.service"
+            SCRIPT_SOURCE="/opt/svxlink-dash-mmdvm/install/pcm1803_enable.py"
+            SERVICE_SOURCE="/opt/svxlink-dash-mmdvm/install/pcm1803_enable.service"
 
             for SOURCE in "$SCRIPT_SOURCE" "$SERVICE_SOURCE"; do
                 if [ ! -f "$SOURCE" ]; then

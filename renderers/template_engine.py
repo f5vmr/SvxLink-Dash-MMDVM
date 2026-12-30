@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Simple template engine for SvxLink-Dash-V4.1.
+Simple template engine for SvxLink-Dash-MMDVM.
 
 Purpose:
 - load framework-owned config templates

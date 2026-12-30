@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-System maintenance helpers for SvxLink-Dash-V4.1.
+System maintenance helpers for SvxLink-Dash-MMDVM.
 """
 
 import subprocess
@@ -14,13 +14,13 @@ def restart_services():
 
     subprocess.Popen(
         [
-            "sudo",
+            "sudo -n",
             "/usr/bin/systemd-run",
             "--on-active=2",
             "/usr/bin/systemctl",
             "restart",
-            "svxlink",
-            "svxlink-dash",
+            "svxlink.service",
+            "svxlink-dash-mmdvm.service",
         ]
     )
 
@@ -32,7 +32,7 @@ def reboot_device():
 
     subprocess.Popen(
         [
-            "sudo",
+            "sudo -n",
             "/usr/sbin/shutdown",
             "-r",
             "now",
@@ -40,14 +40,14 @@ def reboot_device():
     )
 
 
-def schedule_reboot(delay_seconds=3):
+def schedule_reboot(delay_seconds=8):
     return subprocess.run(
         [
             "sudo",
             "-n",
             "/usr/bin/systemd-run",
             f"--on-active={delay_seconds}",
-            "--unit=svxlink-dash-reboot",
+            "--unit=svxlink-dash-mmdvm-reboot",
             "/usr/sbin/shutdown",
             "-r",
             "now",
@@ -64,7 +64,7 @@ def shutdown_device():
 
     subprocess.Popen(
         [
-            "sudo",
+            "sudo -n",
             "/usr/sbin/shutdown",
             "-h",
             "now",

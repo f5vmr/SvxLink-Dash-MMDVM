@@ -356,9 +356,9 @@ Clone the repository into a temporary directory and run the executable installer
 cd /tmp
 
 git clone \
-https://github.com/f5vmr/SvxLink-Dash-V4.1.git
+https://github.com/f5vmr/SvxLink-Dash-MMDVM.git
 
-cd SvxLink-Dash-V4.1
+cd SvxLink-Dash-MMDVM
 
 sudo ./install/install-dashboard.sh
 ```
@@ -370,23 +370,23 @@ The direct Dashboard installer does not install or replace the SvxLink package.
 The installer places the operational Dashboard in:
 
 ```text
-/opt/dashboard
+/opt/svxlink-dash-mmdvm
 ```
 The saved configuration model is stored at:
 
 ```text
-/opt/dashboard/config/node_model.json
+/opt/svxlink-dash-mmdvm/config/node_model.json
 ```
 Before a full configuration reset, the previous model is copied beneath:
 
 ```text
-/opt/dashboard/config/backups
+/opt/svxlink-dash-mmdvm/config/backups
 ```
 Before deployment, existing svxlink.conf and svxlink.d/*.conf files are
 copied beneath:
 
 ```text
-/opt/dashboard/backups
+/opt/svxlink-dash-mmdvm/backups
 ```
 Persistent Dashboard sound data, including generated identification audio,
 is stored beneath:
@@ -400,7 +400,7 @@ Dashboard backup routines do not use that directory.
 
 The current node model is stored here:
 ```text
-/opt/dashboard/config/node_model.json
+/opt/svxlink-dash-mmdvm/config/node_model.json
 ```
 
 The Dashboard service runs as:
@@ -412,7 +412,7 @@ svxlink:svxlink
 The installer creates and enables:
 
 ```text
-svxlink-dash.service
+svxlink-dash-mmdvm.service
 ```
 
 ### Confirm the installation
@@ -421,7 +421,7 @@ Check the Dashboard service:
 
 ```bash
 sudo systemctl status \
-svxlink-dash.service \
+svxlink-dash-mmdvm.service \
 --no-pager
 ```
 
@@ -465,9 +465,9 @@ Dashboard installer.
 
 For a direct Dashboard update, run the installer from a current temporary V4.1
 clone. The installer deploys that checkout as a clean application tree; it does
-not run `git pull` inside `/opt/dashboard`.
+not run `git pull` inside `/opt/svxlink-dash-mmdvm`.
 
-When `/opt/dashboard` already exists, its Git origin is checked before any
+When `/opt/svxlink-dash-mmdvm` already exists, its Git origin is checked before any
 package installation or file replacement. The installer recognises:
 
 * SvxLink-Dash V3.0
@@ -478,7 +478,7 @@ An existing directory with an absent or unrecognised Git origin is refused and
 left unchanged.
 
 Before replacing a recognised installation, the complete existing
-`/opt/dashboard` tree is copied beneath:
+`/opt/svxlink-dash-mmdvm` tree is copied beneath:
 
 ```text
 /var/backups/svxlink-dash
@@ -489,13 +489,13 @@ existing Dashboard service is stopped only after the backup has completed and
 been verified.
 
 The new V4.1 application tree is prepared separately and then moved into
-`/opt/dashboard`. If that activation fails, the previous tree is immediately
+`/opt/svxlink-dash-mmdvm`. If that activation fails, the previous tree is immediately
 returned to its original location. The temporary previous tree is removed only
 after the V4.1 service has restarted successfully.
 
 The installer then refreshes permissions, helper programs, service files and
 supporting installation resources, reloads systemd, enables
-`svxlink-dash.service` and restarts the Dashboard.
+`svxlink-dash-mmdvm.service` and restarts the Dashboard.
 
 ### V3.0 and V3.1 replacement
 
@@ -520,11 +520,11 @@ When an existing V4.0 or V4.1 installation is updated, the installer restores th
 runtime files from the verified application backup when they exist:
 
 ```text
-/opt/dashboard/config/node_model.json
-/opt/dashboard/config/talkgroups.json
-/opt/dashboard/config/gpio_lines.json
-/opt/dashboard/config/backups
-/opt/dashboard/backups
+/opt/svxlink-dash-mmdvm/config/node_model.json
+/opt/svxlink-dash-mmdvm/config/talkgroups.json
+/opt/svxlink-dash-mmdvm/config/gpio_lines.json
+/opt/svxlink-dash-mmdvm/config/backups
+/opt/svxlink-dash-mmdvm/backups
 ```
 
 The saved node model is loaded through the Dashboard model-migration process so
@@ -578,7 +578,7 @@ Dashboard credentials are created during the initial setup workflow.
 Dashboard credentials can be reset from the Linux console:
 
 ```bash
-sudo /opt/dashboard/tools/reset_dashboard_auth.py
+sudo /opt/svxlink-dash-mmdvm/tools/reset_dashboard_auth.py
 ```
 
 After resetting the credentials, follow the command’s displayed instructions and sign in again.
@@ -588,7 +588,7 @@ After resetting the credentials, follow the command’s displayed instructions a
 The installer creates and enables:
 
 ```text
-svxlink-dash.service
+svxlink-dash-mmdvm.service
 ```
 
 The dashboard runs as the `svxlink` user so that it can access dashboard-managed configuration, runtime controls and SvxLink operational information.
@@ -597,7 +597,7 @@ The dashboard runs as the `svxlink` user so that it can access dashboard-managed
 
 ```bash
 sudo systemctl status \
-svxlink-dash.service \
+svxlink-dash-mmdvm.service \
 --no-pager
 ```
 
@@ -605,14 +605,14 @@ svxlink-dash.service \
 
 ```bash
 sudo systemctl restart \
-svxlink-dash.service
+svxlink-dash-mmdvm.service
 ```
 
 ### View dashboard service messages
 
 ```bash
 sudo journalctl \
--u svxlink-dash.service \
+-u svxlink-dash-mmdvm.service \
 -n 100 \
 --no-pager
 ```
@@ -786,7 +786,7 @@ Check the service status:
 
 ```bash
 sudo systemctl status \
-svxlink-dash.service \
+svxlink-dash-mmdvm.service \
 --no-pager
 ```
 
@@ -794,14 +794,14 @@ View its recent service messages:
 
 ```bash
 sudo journalctl \
--u svxlink-dash.service \
+-u svxlink-dash-mmdvm.service \
 -n 100 \
 --no-pager
 ```
 
 ### Dashboard page does not open
 
-Confirm that `svxlink-dash.service` is active and use the Linux computer’s current IP address:
+Confirm that `svxlink-dash-mmdvm.service` is active and use the Linux computer’s current IP address:
 
 ```bash
 hostname -I
@@ -1394,7 +1394,7 @@ The deployment process can manage:
 
 Before replacing the active SvxLink configuration, the Dashboard copies the
 existing svxlink.conf and existing .conf files from svxlink.d into timestamped
-files beneath /opt/dashboard/backups.
+files beneath /opt/svxlink-dash-mmdvm/backups.
 
 The local event files deployed by the Dashboard are generated managed output.
 They are not separately backed up during each build.

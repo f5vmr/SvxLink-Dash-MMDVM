@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-SvxLink service and file deployment helpers for SvxLink-Dash-V4.1.
+SvxLink service and file deployment helpers for SvxLink-Dash-MMDVM.
 
 This module owns:
 - svxlink service status
@@ -159,21 +159,8 @@ def backup_active_config():
 # Safe write helpers
 # =========================================================
 def ensure_logic_dir():
-
-    subprocess.run(
-        ["sudo", "mkdir", "-p", str(LOGIC_DIR_DST)],
-        check=True,
-    )
-
-    subprocess.run(
-        ["sudo", "chown", "svxlink:svxlink", str(LOGIC_DIR_DST)],
-        check=True,
-    )
-
-    subprocess.run(
-        ["sudo", "chmod", "775", str(LOGIC_DIR_DST)],
-        check=True,
-    )
+    LOGIC_DIR_DST.mkdir(parents=True, exist_ok=True)
+    LOGIC_DIR_DST.chmod(0o775)
 
 
 def write_text_file(path, content):

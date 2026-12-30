@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Talkgroup configuration helpers for SvxLink-Dash-V4.1.
+Talkgroup configuration helpers for SvxLink-Dash-MMDVM.
 """
 
 from pathlib import Path

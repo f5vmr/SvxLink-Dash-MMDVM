@@ -34,10 +34,6 @@ class BuildPipelineResultTests(unittest.TestCase):
             "deploy_rendered_files": Mock(return_value=[
                 "/etc/svxlink/svxlink.conf",
             ]),
-            "render_motd_script": Mock(return_value="motd"),
-            "deploy_motd_script": Mock(return_value=(
-                "/etc/update-motd.d/10-uname"
-            )),
             "write_node_info_json": Mock(return_value=Path(
                 "/etc/svxlink/node_info.json"
             )),

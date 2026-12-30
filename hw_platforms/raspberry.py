@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Raspberry Pi platform profile for SvxLink-Dash-V4.1.
+Raspberry Pi platform profile for SvxLink-Dash-MMDVM.
 """
 
 PROFILE = {
