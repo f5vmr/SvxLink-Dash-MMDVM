@@ -1,9 +1,16 @@
-# SvxLink-Dash V4.1
+# SvxLink-Dash-MMDVM
 
-SvxLink-Dash V4.1 is a Flask-based configuration and runtime dashboard for SvxLink 26.05.2 and its predecessors.
-Best installed with Svxlink-Bootstrap
+A specialist configuration and runtime dashboard integrating
+SvxLink with FM-capable MMDVM hardware through SVXBridge.
 
-It provides a guided environment for configuring, building and operating simplex, repeater and multi-port SvxLink installations. It is suitable for independently operated nodes and is not restricted to a particular reflector network, region or deployment model.
+Derived from SvxLink-Dash-V4.1, with an independent
+development and release cycle.
+
+**Development version: 1.0-dev**
+
+The inherited V4.1 installation documentation is retained
+for reference during development. Do not run the inherited
+installer until it has been adapted for this project.
 
 SvxLink 26.05.2 is developed by Tobias Blomberg, SM0SVX.
 

@@ -12,33 +12,33 @@ from services.version_service import (
 
 class VersionServiceTests(unittest.TestCase):
 
-    def test_dashboard_reports_version_4_1(self):
+    def test_dashboard_reports_mmdvm_version(self):
         self.assertEqual(
             get_dashboard_version(),
-            "4.1",
+            "1.0-dev",
         )
         self.assertEqual(
             get_dashboard_name(),
-            "SvxLink-Dash-V4.1",
+            "SvxLink-Dash-MMDVM 1.0-dev",
         )
         self.assertEqual(
             get_dashboard_title(),
-            "SvxLink-Dash-V4.1",
+            "SvxLink-Dash-MMDVM 1.0-dev",
         )
 
         version_info = get_version_info()
 
         self.assertEqual(
             version_info["dashboard"],
-            "4.1",
+            "1.0-dev",
         )
         self.assertEqual(
             version_info["dashboard_name"],
-            "SvxLink-Dash-V4.1",
+            "SvxLink-Dash-MMDVM 1.0-dev",
         )
         self.assertEqual(
             version_info["dashboard_title"],
-            "SvxLink-Dash-V4.1",
+            "SvxLink-Dash-MMDVM 1.0-dev",
         )
 
 

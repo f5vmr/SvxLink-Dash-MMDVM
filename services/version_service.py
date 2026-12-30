@@ -7,8 +7,8 @@ Version helpers for SvxLink-Dash.
 import subprocess
 
 
-DASHBOARD_VERSION = "4.1"
-DASHBOARD_NAME_PREFIX = "SvxLink-Dash-V"
+DASHBOARD_VERSION = "1.0-dev"
+DASHBOARD_NAME_PREFIX = "SvxLink-Dash-MMDVM "
 
 
 def get_dashboard_version():
