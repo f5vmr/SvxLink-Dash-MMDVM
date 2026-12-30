@@ -1,0 +1,20 @@
+{
+    "profile_id": "mmdvm_repeater_v2",
+    "name": "Repeater-Builder MMDVM V2",
+    "family": "mmdvm",
+    "type": "repeater_modem",
+    "processor": "STM32F722",
+    "capabilities": {
+        "fm": true,
+        "dmr": true,
+        "duplex": true
+    },
+    "serial": {
+        "device": "/dev/ttyUSB0",
+        "baudrate": 500000
+    },
+    "calibration": {
+        "tool": "MMDVMCal"
+    },
+    "requires_svxbridge": true
+}

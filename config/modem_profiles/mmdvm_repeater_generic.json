@@ -1,0 +1,20 @@
+{
+    "profile_id": "mmdvm_repeater_generic",
+    "name": "Generic FM-capable MMDVM Repeater Board",
+    "family": "mmdvm",
+    "type": "repeater_modem",
+    "processor": null,
+    "capabilities": {
+        "fm": true,
+        "dmr": true,
+        "duplex": true
+    },
+    "serial": {
+        "device": null,
+        "baudrate": null
+    },
+    "calibration": {
+        "tool": "MMDVMCal"
+    },
+    "requires_svxbridge": true
+}
