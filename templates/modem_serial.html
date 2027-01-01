@@ -1,0 +1,162 @@
+
+<!DOCTYPE html>
+<html lang="en" class="light-theme">
+<head>
+    <meta charset="UTF-8">
+    <title>Modem Serial Configuration - {{ version_info.dashboard_name }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+    <link rel="icon" href="{{ url_for('static', filename='svxlink.ico') }}">
+</head>
+<body>
+<main class="page">
+    <section class="card">
+
+        <div class="page-header">
+            <img class="page-icon"
+                 src="{{ url_for('static', filename='svxlink.ico') }}"
+                 alt="SvxLink icon">
+
+            <div class="page-heading">
+                <h1>Modem Serial Configuration</h1>
+                <p>Configure communication between MMDVMHost
+                   and the repeater modem.</p>
+            </div>
+        </div>
+
+        <div class="status-box">
+            <strong>Host platform:</strong>
+            {{ model.platform.name }}<br>
+
+            <strong>Modem:</strong>
+            {{ profile.name }}<br>
+
+            {% if profile.processor %}
+                <strong>Processor:</strong>
+                {{ profile.processor }}<br>
+            {% endif %}
+
+            <strong>Protocol:</strong> UART
+        </div>
+
+        {% if error %}
+            <p class="error">{{ error }}</p>
+        {% endif %}
+
+        {% if model.platform.id == "nanopi_neo"
+              and profile.profile_id == "mmdvm_repeater_v2" %}
+
+            <div class="note">
+                <strong>NanoPi NEO development hardware</strong>
+
+                <p>
+                    The current Repeater-Builder MMDVM V2
+                    development installation uses a temporary
+                    USB-to-UART connection via /dev/ttyUSB0
+                    at 500000 baud.
+                </p>
+
+                <p>
+                    A hardware modification is intended to
+                    enable direct communication between the
+                    NanoPi native UART and the STM32 modem.
+                    Once verified, the serial device can be
+                    changed here without rebuilding the
+                    dashboard.
+                </p>
+            </div>
+
+        {% endif %}
+
+        <form action="{{ url_for('modem_serial_page') }}"
+              method="post">
+
+            <div class="form-section">
+
+                <label for="serial_device">
+                    Serial device
+                </label>
+
+                <input type="text"
+                       id="serial_device"
+                       name="serial_device"
+                       value="{{ serial_device }}"
+                       placeholder="/dev/ttyUSB0"
+                       required>
+
+                <div class="note">
+                    Enter the Linux serial device associated
+                    with the MMDVM modem.
+                </div>
+
+                <label for="baudrate">
+                    Serial baud rate
+                </label>
+
+                <input type="number"
+                       id="baudrate"
+                       name="baudrate"
+                       value="{{ baudrate }}"
+                       min="1"
+                       max="4000000"
+                       step="1"
+                       placeholder="500000"
+                       required>
+
+                <div class="note">
+                    The baud rate must match the modem
+                    firmware configuration.
+                </div>
+
+            </div>
+
+            <div class="form-section">
+                <div class="label">Serial device examples</div>
+
+                <ul>
+                    <li>/dev/ttyUSB0 — USB serial adapter</li>
+                    <li>/dev/ttyACM0 — USB CDC serial device</li>
+                    <li>/dev/ttyS1 — native UART</li>
+                    <li>/dev/ttyS2 — native UART</li>
+                    <li>/dev/ttyAMA0 — Raspberry Pi UART</li>
+                    <li>/dev/serial0 — primary serial alias</li>
+                    <li>/dev/serial/by-id/... — persistent USB serial path</li>
+                </ul>
+
+                <div class="note">
+                    Device availability depends upon the host
+                    platform, operating system and hardware
+                    configuration.
+                </div>
+            </div>
+
+            <div class="note">
+                Physical communication with the modem will
+                be verified during modem diagnostics.
+                No hardware configuration is performed
+                on this page.
+            </div>
+
+            <div class="button-row">
+                <a class="button-secondary"
+                   href="{{ url_for('modem_page') }}">
+                    Back
+                </a>
+
+                <button class="button-primary" type="submit">
+                    Continue
+                </button>
+            </div>
+
+        </form>
+    </section>
+
+    <footer class="site-footer">
+        SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
+        SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
+        {{ version_info.dashboard_name }} |
+        SvxLink Package {{ version_info.package }} |
+        SvxLink {{ version_info.engine }}
+    </footer>
+</main>
+</body>
+</html>

@@ -1,21 +1,3 @@
-{% set current_offset = location_info.get("tx_offset_khz", 0)|string %}
-{% set standard_offsets = [
-    "0",
-    "600",
-    "-600",
-    "1600",
-    "-1600",
-    "5000",
-    "-5000",
-    "7600",
-    "-7600",
-    "9000",
-    "-9000",
-    "9400",
-    "-9400"
-] %}
-{% set custom_offset = current_offset not in standard_offsets %}
-
 <div class="form-section">
     <div class="label">SvxLink LocationInfo and APRS</div>
     <div class="field-group">
@@ -47,10 +29,7 @@
     </div>
 
     {% if echolink_enabled %}
-        <div
-            class="field-group"
-            id="echolink_status_server_fields"
-        >
+        <div class="field-group">
             <div class="label">EchoLink status publication</div>
 
             <label>
@@ -71,8 +50,11 @@
             </div>
         </div>
 
-        <div class="field-group">
-            <label class="label" for="status_server_list">
+        <div
+            class="field-group"
+            id="echolink_status_server_fields"
+        >
+            <label class="label" for="echolink_status_server_list">
                 EchoLink status server
             </label>
 
@@ -112,175 +94,14 @@
     {% endif %}
 
     <div class="field-group">
-        <label class="label" for="tx_offset_khz">
-            Transmitter offset
-        </label>
-
-        <select
-            class="input-field"
-            id="tx_offset_khz"
-            name="tx_offset_khz"
-        >
-            <option value="0"
-                    {% if current_offset == "0" %}selected{% endif %}>
-                0 kHz — simplex
-            </option>
-
-            <option value="600"
-                    {% if current_offset == "600" %}selected{% endif %}>
-                +600 kHz
-            </option>
-
-            <option value="-600"
-                    {% if current_offset == "-600" %}selected{% endif %}>
-                -600 kHz
-            </option>
-
-            <option value="1600"
-                    {% if current_offset == "1600" %}selected{% endif %}>
-                +1.6 MHz
-            </option>
-
-            <option value="-1600"
-                    {% if current_offset == "-1600" %}selected{% endif %}>
-                -1.6 MHz
-            </option>
-
-            <option value="5000"
-                    {% if current_offset == "5000" %}selected{% endif %}>
-                +5 MHz
-            </option>
-
-            <option value="-5000"
-                    {% if current_offset == "-5000" %}selected{% endif %}>
-                -5 MHz
-            </option>
-
-            <option value="7600"
-                    {% if current_offset == "7600" %}selected{% endif %}>
-                +7.6 MHz
-            </option>
-
-            <option value="-7600"
-                    {% if current_offset == "-7600" %}selected{% endif %}>
-                -7.6 MHz
-            </option>
-
-            <option value="9000"
-                    {% if current_offset == "9000" %}selected{% endif %}>
-                +9 MHz
-            </option>
-
-            <option value="-9000"
-                    {% if current_offset == "-9000" %}selected{% endif %}>
-                -9 MHz
-            </option>
-
-            <option value="9400"
-                    {% if current_offset == "9400" %}selected{% endif %}>
-                +9.4 MHz
-            </option>
-
-            <option value="-9400"
-                    {% if current_offset == "-9400" %}selected{% endif %}>
-                -9.4 MHz
-            </option>
-
-            <option value="custom"
-                    {% if custom_offset %}selected{% endif %}>
-                Custom signed offset
-            </option>
-        </select>
-
+        <label class="label">Repeater Shift (MHz)</label>
+        <input class="input-field"
+               type="text"
+               value="{{ repeater_offset_mhz }}"
+               readonly>
         <div class="note">
-            Select the objective signed repeater offset for the applicable
-            regional band plan. The dashboard does not calculate this value
-            from the entered frequencies.
-        </div>
-    </div>
-    <script>
-        (() => {
-            const selection = document.getElementById(
-                "tx_offset_khz"
-            );
-            const customFields = document.getElementById(
-                "custom_tx_offset_fields"
-            );
-
-            function updateCustomOffsetFields() {
-                customFields.hidden = selection.value !== "custom";
-            }
-
-            selection.addEventListener(
-                "change",
-                updateCustomOffsetFields
-            );
-
-            updateCustomOffsetFields();
-        })();
-    </script>
-    <div
-        class="field-group"
-        id="custom_tx_offset_fields"
-    >
-        <label class="label" for="custom_tx_offset_khz">
-            Custom transmitter offset, kHz
-        </label>
-
-        <input
-            class="input-field"
-            id="custom_tx_offset_khz"
-            name="custom_tx_offset_khz"
-            type="number"
-            step="1"
-            value="{% if custom_offset %}{{ current_offset }}{% endif %}"
-            placeholder="Signed whole number, for example -7600"
-        >
-    </div>
-
-    <div class="field-group">
-        <label class="label" for="antenna_gain">
-            Antenna gain, dBd
-        </label>
-
-        <input
-            class="input-field"
-            id="antenna_gain"
-            name="antenna_gain"
-            type="number"
-            step="0.1"
-            value="{{ location_info.get('antenna_gain', '') }}"
-            placeholder="0"
-        >
-    </div>
-
-    <div class="field-group">
-        <label class="label" for="antenna_height_unit">
-            Antenna height unit
-        </label>
-
-        <select
-            class="input-field"
-            id="antenna_height_unit"
-            name="antenna_height_unit"
-        >
-            <option
-                value="m"
-                {% if location_info.get("antenna_height_unit", "m") == "m" %}selected{% endif %}
-            >
-                Metres
-            </option>
-
-            <option
-                value="feet"
-                {% if location_info.get("antenna_height_unit", "m") == "feet" %}selected{% endif %}
-            >
-                Feet
-            </option>
-        </select>
-
-        <div class="note">
-            Antenna height means height above the surrounding terrain.
+            Calculated automatically from the repeater RX and TX
+            frequencies, from the accessing station's perspective.
         </div>
     </div>
 
@@ -318,8 +139,8 @@
     </div>
 
     <div class="note">
-        LocationInfo uses NARROW=1. The APRS symbol, installation callsign,
-        primary logic, frequency and power are derived from the information
-        already entered and the selected primary port.
+        LocationInfo uses NARROW=1. The installation callsign,
+        frequency, repeater shift and power are derived from
+        the common station and MMDVM radio configuration.
     </div>
 </div>

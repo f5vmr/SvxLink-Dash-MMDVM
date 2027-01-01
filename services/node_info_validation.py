@@ -7,7 +7,12 @@ This module contains validation policy only. It does not save the
 node model or render configuration files.
 """
 
+import math
 import re
+
+from services.modem_radio_configuration import (
+    calculate_repeater_offset_khz,
+)
 
 
 DMS_PATTERN = re.compile(
@@ -43,7 +48,8 @@ def _number(value):
     """
 
     try:
-        return float(str(value).strip())
+        numeric = float(str(value).strip())
+        return numeric if math.isfinite(numeric) else None
     except (TypeError, ValueError):
         return None
 
@@ -144,20 +150,19 @@ def validate_dms(value, coordinate):
     return None
 
 
-def validate_node_information(node_info, location_info=None):
+def validate_node_information(model):
     """
-    Validate node_info and optional LocationInfo settings.
+    Validate common station information and optional SvxLink
+    publication settings using the authoritative MMDVM model.
 
     Returns:
         list[str]: validation messages, empty when valid.
-
-    Ordinary node information fields are validated when populated.
-    LocationInfo-specific required fields are enforced only when
-    LocationInfo is enabled.
     """
 
-    node_info = node_info or {}
-    location_info = location_info or {}
+    node_info = model.get("node_info", {})
+    location_info = model.get("location_info", {})
+    mmdvm = model.get("mmdvm", {})
+    fm_enabled = mmdvm.get("fm", {}).get("enabled", False)
 
     errors = []
 
@@ -202,24 +207,6 @@ def validate_node_information(node_info, location_info=None):
             "Maidenhead locator must contain 4, 6 or 8 valid "
             "locator characters."
         )
-
-    for label, field_name in (
-        ("RX frequency", "rx_freq"),
-        ("TX frequency", "tx_freq"),
-    ):
-        frequency_text = str(
-            node_info.get(field_name) or ""
-        ).strip()
-
-        if not frequency_text:
-            continue
-
-        frequency = _number(frequency_text)
-
-        if frequency is None or frequency <= 0:
-            errors.append(
-                f"{label} must be a positive number in MHz."
-            )
 
     tx_power_text = str(
         node_info.get("tx_power") or ""
@@ -267,7 +254,25 @@ def validate_node_information(node_info, location_info=None):
                 "between 0 and 359 degrees."
             )
 
-    if not location_info.get("enabled"):
+    antenna_gain_text = str(
+        node_info.get("antenna_gain", "")
+    ).strip()
+
+    if antenna_gain_text and _number(antenna_gain_text) is None:
+        errors.append(
+            "Antenna gain must be a number in dBd."
+        )
+
+    height_unit = str(
+        node_info.get("antenna_height_unit") or ""
+    ).strip().lower()
+
+    if height_unit not in {"m", "feet"}:
+        errors.append(
+            "Antenna height unit must be metres or feet."
+        )
+
+    if not fm_enabled or not location_info.get("enabled"):
         return errors
 
     latitude_dms_error = validate_dms(
@@ -293,11 +298,19 @@ def validate_node_information(node_info, location_info=None):
             "An APRS server is required when LocationInfo is enabled."
         )
 
-    if not str(
-        node_info.get("tx_freq") or ""
-    ).strip():
+    rx_frequency = mmdvm.get("rx_frequency")
+    tx_frequency = mmdvm.get("tx_frequency")
+
+    frequencies_valid = all(
+        type(frequency) is int
+        and 0 < frequency <= 4294967295
+        for frequency in (rx_frequency, tx_frequency)
+    )
+
+    if not frequencies_valid:
         errors.append(
-            "TX frequency is required when LocationInfo is enabled."
+            "Valid MMDVM RX and TX frequencies are required "
+            "when LocationInfo is enabled."
         )
 
     if not tx_power_text:
@@ -310,33 +323,22 @@ def validate_node_information(node_info, location_info=None):
             "Antenna height is required when LocationInfo is enabled."
         )
 
-    antenna_gain = _number(
-        location_info.get("antenna_gain")
-    )
-
-    if antenna_gain is None:
+    if not antenna_gain_text:
         errors.append(
-            "Antenna gain must be a number in dBd when "
-            "LocationInfo is enabled."
+            "Antenna gain is required when LocationInfo is enabled."
         )
 
-    height_unit = str(
-        location_info.get("antenna_height_unit") or ""
-    ).strip().lower()
-
-    if height_unit not in {"m", "feet"}:
-        errors.append(
-            "Antenna height unit must be metres or feet."
+    if frequencies_valid:
+        offset_khz = calculate_repeater_offset_khz(
+            rx_frequency,
+            tx_frequency,
         )
 
-    tx_offset = _integer(
-        location_info.get("tx_offset_khz")
-    )
-
-    if tx_offset is None:
-        errors.append(
-            "TX offset must be a whole signed number in kHz."
-        )
+        if not -9990 <= offset_khz <= 9990:
+            errors.append(
+                "SvxLink LocationInfo supports repeater shifts "
+                "between -9.990 and +9.990 MHz."
+            )
 
     beacon_interval = _integer(
         location_info.get("beacon_interval")

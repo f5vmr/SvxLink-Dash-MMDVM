@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 
 """
-Node model persistence for SvxLink Dashboard V4.1.
+Node model persistence for SvxLink Dash-MMDVM.
 """
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from copy import deepcopy
 from models.node_model import DEFAULT_MODEL, new_node_model
@@ -325,6 +327,57 @@ def migrate_node_info_publication(model):
     return True
 
 
+def migrate_station_antenna_information(model):
+    changed = False
+    node_info = model.setdefault("node_info", {})
+    location_info = model.setdefault("location_info", {})
+
+    for field in ("antenna_gain", "antenna_height_unit"):
+        if field in location_info:
+            if field not in node_info:
+                node_info[field] = location_info[field]
+
+            del location_info[field]
+            changed = True
+
+    return changed
+
+
+def migrate_mmdvm_configuration(model):
+    """
+    Enforce the MMDVM repeater architecture while preserving
+    existing administrative configuration.
+
+    Legacy hardware fields remain available temporarily
+    until all dependent routes and renderers are replaced.
+    """
+
+    changed = migrate_station_antenna_information(model)
+    changed = merge_missing_defaults(model) or changed
+
+    node = model["node"]
+
+    if node.get("type") != "repeater":
+        node["type"] = "repeater"
+        changed = True
+
+    interface = {
+        "mode": "mmdvm",
+        "sql_source": "pty",
+        "ptt_source": "pty",
+    }
+
+    if model.get("interface") != interface:
+        model["interface"] = interface
+        changed = True
+
+    if model["mmdvm"].get("duplex") is not True:
+        model["mmdvm"]["duplex"] = True
+        changed = True
+
+    return changed
+
+
 def migrate_node_model(model):
     """
     Migrate an existing saved model to the current schema.
@@ -342,6 +395,11 @@ def migrate_node_model(model):
         model
     )
 
+    node_info_changed = (
+        migrate_station_antenna_information(model)
+        or node_info_changed
+    )
+
     operational_changed = (
         migrate_reflector_operational(model)
     )
@@ -352,7 +410,7 @@ def migrate_node_model(model):
             or node_info_changed
         )
         changed = (
-            merge_missing_defaults(model)
+            migrate_mmdvm_configuration(model)
             or changed
         )
         changed = (
@@ -389,7 +447,7 @@ def migrate_node_model(model):
         first_node = nodes.get(enabled_ports[0], {})
         port_courtesy = deepcopy(first_node.get("courtesy", {}))
 
-    merge_missing_defaults(model)
+    changed = merge_missing_defaults(model) or node_info_changed
 
     if is_multiport and enabled_ports:
         model["installation"]["primary_port_id"] = enabled_ports[0]
@@ -490,19 +548,55 @@ def migrate_node_model(model):
     model["schema_version"] = 2
     normalise_port_ids(model)
     clean_stale_topology_ports(model)
+    migrate_mmdvm_configuration(model)
 
     return True
 
 
 def save_node_model(model):
+    """
+    Save the node model atomically with restricted permissions.
+
+    Administrative configuration must not be readable
+    by unrelated system users.
+    """
+
+    migrate_mmdvm_configuration(model)
     normalise_port_ids(model)
     clean_stale_topology_ports(model)
     ensure_config_dir()
 
-    MODEL_FILE.write_text(
-        json.dumps(model, indent=4),
-        encoding="utf-8",
-    )
+    temporary_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=CONFIG_DIR,
+            prefix=".node_model.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+
+            temporary_path = Path(temporary_file.name)
+
+            os.fchmod(temporary_file.fileno(), 0o600)
+
+            json.dump(
+                model,
+                temporary_file,
+                indent=4,
+            )
+
+            temporary_file.write("\n")
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+
+        os.replace(temporary_path, MODEL_FILE)
+
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def load_node_model():
@@ -519,7 +613,7 @@ def load_node_model():
         )
 
         model_changed = migrate_node_model(model)
-
+        MODEL_FILE.chmod(0o600)
         if "macros" not in model:
             try:
                 model["macros"] = discover_macros()

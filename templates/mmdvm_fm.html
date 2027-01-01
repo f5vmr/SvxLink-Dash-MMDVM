@@ -1,0 +1,330 @@
+
+<!DOCTYPE html>
+<html lang="en" class="light-theme">
+<head>
+    <meta charset="UTF-8">
+    <title>MMDVM FM Configuration</title>
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='site.css') }}">
+    <link rel="icon"
+          href="{{ url_for('static', filename='svxlink.ico') }}">
+</head>
+<body>
+<main class="page">
+    <section class="card">
+
+        <div class="page-header">
+            <img class="page-icon"
+                 src="{{ url_for('static', filename='svxlink.ico') }}"
+                 alt="SvxLink icon">
+
+            <div class="page-heading">
+                <h1>MMDVM FM Configuration</h1>
+                <p>Configure analogue FM operation
+                   and the SvxLink audio interface.</p>
+            </div>
+        </div>
+
+        {% for error in errors %}
+            <p class="error">{{ error }}</p>
+        {% endfor %}
+
+        <div class="status-box">
+            <strong>Callsign:</strong>
+            {{ model.node.callsign }}<br>
+
+            <strong>FM operation:</strong> Enabled<br>
+
+            <strong>Link mode:</strong> Enabled<br>
+
+            <strong>Audio interface:</strong> SVXBridge
+        </div>
+
+        <form action="{{ url_for('mmdvm_fm_page') }}"
+              method="post">
+
+            {% if request.values.get('reconfigure') == '1' %}
+                <input type="hidden"
+                       name="reconfigure"
+                       value="1">
+            {% endif %}
+
+            <div class="form-section">
+
+                <div class="label">FM access configuration</div>
+
+                <div class="field-group">
+                    <label class="label" for="access_mode">
+                        FM access mode
+                    </label>
+
+                    <select class="input-field"
+                            id="access_mode"
+                            name="access_mode">
+
+                        {% for mode in range(4) %}
+                            <option value="{{ mode }}"
+                                {% if values.get('access_mode')|string == mode|string %}
+                                    selected
+                                {% endif %}>
+                                Access mode {{ mode }}
+                            </option>
+                        {% endfor %}
+
+                    </select>
+                </div>
+
+                <div class="note">
+                    Select the access mode appropriate to
+                    the installed MMDVM firmware and the
+                    repeater's COS and CTCSS requirements.
+                </div>
+
+                <div class="field-group">
+                    <label class="label" for="ctcss_frequency">
+                        CTCSS frequency (Hz)
+                    </label>
+
+                    <select class="input-field"
+                            id="ctcss_frequency"
+                            name="ctcss_frequency">
+
+                        <option value="">Not configured</option>
+
+                        {% for tone in ctcss_tones %}
+                            <option value="{{ tone }}"
+                                {% if values.get('ctcss_frequency') is not none
+                                      and values.get('ctcss_frequency') != ''
+                                      and values.get('ctcss_frequency')|float == tone|float %}
+                                    selected
+                                {% endif %}>
+                                {{ '%.1f'|format(tone|float) }} Hz
+                            </option>
+                        {% endfor %}
+
+                    </select>
+                </div>
+
+                {% for field in [
+                    'ctcss_threshold',
+                    'ctcss_level'
+                ] %}
+
+                    {% set minimum, maximum, label =
+                        fm_integer_fields[field] %}
+
+                    <div class="field-group">
+                        <label class="label" for="{{ field }}">
+                            {{ label }} (%)
+                        </label>
+
+                        <input class="input-field"
+                               type="number"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="{{ values.get(field, '') }}"
+                               min="{{ minimum }}"
+                               max="{{ maximum }}"
+                               step="1"
+                               required>
+                    </div>
+
+                {% endfor %}
+
+            </div>
+
+            <div class="form-section">
+
+                <div class="label">Squelch configuration</div>
+
+                {% for field, label in [
+                    ('cos_invert', 'Invert COS input'),
+                    ('noise_squelch', 'Enable noise squelch')
+                ] %}
+
+                    <div class="radio-row">
+                        <input type="checkbox"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="1"
+                               {% if values.get(field) %}
+                                   checked
+                               {% endif %}>
+
+                        <label for="{{ field }}">
+                            {{ label }}
+                        </label>
+                    </div>
+
+                {% endfor %}
+
+                <div class="field-group">
+                    <label class="label"
+                           for="squelch_threshold">
+                        Noise squelch threshold (%)
+                    </label>
+
+                    <input class="input-field"
+                           type="number"
+                           id="squelch_threshold"
+                           name="squelch_threshold"
+                           value="{{ values.get('squelch_threshold', '') }}"
+                           min="0"
+                           max="100"
+                           step="1"
+                           required>
+                </div>
+
+                <div class="note">
+                    Squelch detection is performed by MMDVM.
+                    SVXBridge will convey the resulting
+                    receiver activity to SvxLink.
+                </div>
+
+            </div>
+
+            <div class="form-section">
+
+                <div class="label">FM timing and modulation</div>
+
+                {% for field in [
+                    'hang_time',
+                    'rf_audio_boost',
+                    'max_dev_level',
+                    'ext_audio_boost'
+                ] %}
+
+                    {% set minimum, maximum, label =
+                        fm_integer_fields[field] %}
+
+                    <div class="field-group">
+                        <label class="label" for="{{ field }}">
+                            {{ label }}
+
+                            {% if field == 'hang_time' %}
+                                (seconds)
+                            {% elif field == 'max_dev_level' %}
+                                (%)
+                            {% endif %}
+                        </label>
+
+                        <input class="input-field"
+                               type="number"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="{{ values.get(field, '') }}"
+                               min="{{ minimum }}"
+                               max="{{ maximum }}"
+                               step="1"
+                               required>
+                    </div>
+
+                {% endfor %}
+
+            </div>
+
+            <div class="form-section">
+
+                <div class="label">FM network audio response</div>
+
+                {% for field, label in [
+                    ('pre_emphasis', 'Enable network pre-emphasis'),
+                    ('de_emphasis', 'Enable network de-emphasis')
+                ] %}
+
+                    <div class="radio-row">
+                        <input type="checkbox"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="1"
+                               {% if values.get(field) %}
+                                   checked
+                               {% endif %}>
+
+                        <label for="{{ field }}">
+                            {{ label }}
+                        </label>
+                    </div>
+
+                {% endfor %}
+
+                <div class="note">
+                    Audio emphasis must be applied only
+                    where required by the complete radio
+                    audio path.
+
+                    Avoid applying duplicate emphasis
+                    filters within MMDVMHost and SvxLink.
+                </div>
+
+                {% for field, settings in fm_float_fields.items() %}
+
+                    {% set minimum, maximum, label = settings %}
+
+                    <div class="field-group">
+                        <label class="label" for="{{ field }}">
+                            {{ label }}
+                        </label>
+
+                        <input class="input-field"
+                               type="number"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="{{ values.get(field, '') }}"
+                               min="{{ minimum }}"
+                               max="{{ maximum }}"
+                               step="0.01"
+                               required>
+                    </div>
+
+                {% endfor %}
+
+                <div class="note">
+                    A network audio gain of 1.0 represents
+                    unity gain.
+
+                    Final audio levels and modulation
+                    must be established during calibration.
+                </div>
+
+            </div>
+
+            <div class="note">
+                <strong>SvxLink integration</strong>
+
+                <p>
+                    FM link mode is enabled for operation
+                    with SVXBridge and SvxLink.
+                </p>
+
+                <p>
+                    Saving this configuration does not
+                    communicate with the modem or key
+                    the transmitter.
+                </p>
+            </div>
+
+            <div class="button-row">
+                <a class="button-secondary"
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('modem_radio_page') }}{% endif %}">
+                    Back
+                </a>
+
+                <button class="button-primary" type="submit">
+                    Continue
+                </button>
+            </div>
+
+        </form>
+    </section>
+
+    <footer class="site-footer">
+        SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
+        SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
+        {{ version_info.dashboard_name }} |
+        SvxLink Package {{ version_info.package }} |
+        SvxLink {{ version_info.engine }}
+    </footer>
+</main>
+</body>
+</html>

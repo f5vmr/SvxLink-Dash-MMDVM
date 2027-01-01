@@ -13,7 +13,8 @@
             <img class="page-icon" src="{{ url_for('static', filename='svxlink.ico') }}" alt="SvxLink icon">
             <div class="page-heading">
                 <h1>Identification</h1>
-                <p>Choose short and long identification behaviour.</p>
+                <p>Configure short and long identification for the FM repeater.</p>
+                <p>All FM identification is managed by SvxLink.</p>
             </div>
         </div>
 
@@ -21,8 +22,8 @@
             <p class="error">{{ error }}</p>
         {% endif %}
 
-        <form action="/ident" method="post" enctype="multipart/form-data">
-            {% if request.args.get("reconfigure") == "1" %}
+        <form action="{{ url_for('ident_page') }}" method="post" enctype="multipart/form-data">
+            {% if request.values.get("reconfigure") == "1" %}
                 <input type="hidden" name="reconfigure" value="1">
             {% endif %}
             <div class="form-section">
@@ -125,7 +126,7 @@
 
             <div class="button-row">
                 <a class="button-secondary"
-                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('squelch_page') }}{% endif %}">
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('svxbridge_page') }}{% endif %}">
                     Back
                 </a>
                 <button class="button-primary" type="submit">Continue</button>

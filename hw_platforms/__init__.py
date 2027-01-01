@@ -1,30 +1,64 @@
+
 #!/usr/bin/env python3
 
 """
 Platform detection and profile selection for SvxLink-Dash-MMDVM.
+
+Platform profiles identify the host computer.
+Radio hardware capabilities are defined by MMDVM modem profiles.
 """
 
 from pathlib import Path
+from copy import deepcopy
 import platform as py_platform
 
-from .nanopi import PROFILE as NANOPI_PROFILE
-from .raspberry import PROFILE as RASPBERRY_PROFILE
-from .linux_server import PROFILE as LINUX_SERVER_PROFILE
+
+def create_platform_profile(platform_id, name, notes):
+    """Create a standard MMDVM platform profile."""
+
+    return {
+        "id": platform_id,
+        "name": name,
+        "supported": True,
+        "allowed_node_types": ["repeater"],
+        "allowed_interface_modes": ["mmdvm"],
+        "default_interface_mode": "mmdvm",
+        "notes": notes,
+    }
+
 
 SUPPORTED_PROFILES = {
-    "linux_server": LINUX_SERVER_PROFILE,
-    "nanopi_neo": NANOPI_PROFILE,
-    "raspberry_pi": RASPBERRY_PROFILE,
+    "linux_server": create_platform_profile(
+        "linux_server",
+        "Generic Linux Server",
+        [
+            "Supports MMDVM modem communication via serial devices.",
+            "Suitable for development and compatible installations.",
+        ],
+    ),
+
+    "nanopi_neo": create_platform_profile(
+        "nanopi_neo",
+        "NanoPi NEO",
+        [
+            "Supports USB serial and native UART modem connections.",
+            "Native UART availability depends on OS configuration.",
+        ],
+    ),
+
+    "raspberry_pi": create_platform_profile(
+        "raspberry_pi",
+        "Raspberry Pi",
+        [
+            "Supports USB serial and native UART modem connections.",
+            "Native UART availability depends on OS configuration.",
+        ],
+    ),
 }
 
 
 def detect_platform_id():
-    """
-    Detect the current hardware platform.
-
-    Returns:
-        str: raspberry_pi, nanopi_neo, linux_server, or unknown
-    """
+    """Detect the current host computer platform."""
 
     model_text = ""
 
@@ -32,17 +66,14 @@ def detect_platform_id():
         model_text = Path("/proc/device-tree/model").read_text(
             encoding="utf-8",
             errors="ignore",
-        ).strip().lower()
-    except (FileNotFoundError, PermissionError, OSError):
+        ).strip("\x00 \r\n").lower()
+    except OSError:
         pass
 
     if "raspberry pi" in model_text:
         return "raspberry_pi"
 
-    if (
-        "nanopi neo" in model_text
-        or "friendlyarm nanopi" in model_text
-    ):
+    if "nanopi neo" in model_text:
         return "nanopi_neo"
 
     if py_platform.system().lower() == "linux":
@@ -52,17 +83,13 @@ def detect_platform_id():
 
 
 def get_platform_profile(platform_id=None):
-    """
-    Return platform profile.
-
-    If platform_id is None, auto-detect.
-    """
+    """Return a platform profile, auto-detecting when required."""
 
     if platform_id is None:
         platform_id = detect_platform_id()
 
     if platform_id in SUPPORTED_PROFILES:
-        return SUPPORTED_PROFILES[platform_id]
+        return deepcopy(SUPPORTED_PROFILES[platform_id])
 
     return {
         "id": "unknown",
@@ -70,10 +97,7 @@ def get_platform_profile(platform_id=None):
         "supported": False,
         "allowed_node_types": [],
         "allowed_interface_modes": [],
-        "allowed_squelch_modes": [],
         "default_interface_mode": None,
-        "gpio": {},
-        "audio": {},
         "notes": [
             "Unsupported or unknown platform.",
         ],
@@ -81,12 +105,7 @@ def get_platform_profile(platform_id=None):
 
 
 def validate_platform_model(model):
-    """
-    Validate model against detected platform capability.
-
-    Returns:
-        list[str]
-    """
+    """Validate the host platform and MMDVM repeater architecture."""
 
     errors = []
 
@@ -99,15 +118,15 @@ def validate_platform_model(model):
 
     node_type = model.get("node", {}).get("type")
     interface_mode = model.get("interface", {}).get("mode")
-    squelch_method = model.get("squelch", {}).get("method")
 
-    if node_type and node_type not in profile["allowed_node_types"]:
-        errors.append(f"{profile['name']} does not support node type: {node_type}")
+    if node_type != "repeater":
+        errors.append(
+            "Only repeater operation is supported."
+        )
 
-    if interface_mode and interface_mode not in profile["allowed_interface_modes"]:
-        errors.append(f"{profile['name']} does not support interface mode: {interface_mode}")
-
-    if squelch_method and squelch_method not in profile["allowed_squelch_modes"]:
-        errors.append(f"{profile['name']} does not support squelch mode: {squelch_method}")
+    if interface_mode != "mmdvm":
+        errors.append(
+            "Only the MMDVM radio interface is supported."
+        )
 
     return errors

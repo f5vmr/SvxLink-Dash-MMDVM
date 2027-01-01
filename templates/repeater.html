@@ -17,7 +17,7 @@
 
             <div class="page-heading">
                 <h1>Repeater Settings</h1>
-                <p>Set repeater timing.</p>
+                <p>Configure FM repeater timing controlled by SvxLink.</p>
             </div>
         </div>
 
@@ -26,7 +26,7 @@
         {% endif %}
 
         <form action="{{ url_for('repeater_page') }}" method="post">
-            {% if request.args.get("reconfigure") == "1" %}
+            {% if request.values.get("reconfigure") == "1" %}
                 <input type="hidden" name="reconfigure" value="1">
             {% endif %}
             <div class="field-group">
@@ -73,10 +73,14 @@
                     180 seconds.
                 </div>
             </div>
-
+            <div class="note">
+                These parameters control the FM repeater through SvxLink.
+                MMDVMHost mode arbitration and modem protection timers
+                are managed separately.
+            </div>
             <div class="button-row">
                 <a class="button-secondary"
-                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('courtesy_page') }}{% endif %}">
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('online_control_page') }}{% endif %}">
                     Back
                 </a>
 

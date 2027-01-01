@@ -45,11 +45,11 @@
         <form action="{{ url_for(
                           'reflector_federation_page',
                           reconfigure='1'
-                      ) if request.args.get('reconfigure') == '1'
+                      ) if request.values.get('reconfigure') == '1'
                       else url_for('reflector_federation_page') }}"
               method="post">
 
-            {% if request.args.get("reconfigure") == "1" %}
+            {% if request.values.get("reconfigure") == "1" %}
                 <input type="hidden" name="reconfigure" value="1">
             {% endif %}
 
@@ -121,7 +121,7 @@
                    href="{{ url_for(
                               'reflector_page',
                               reconfigure='1'
-                          ) if request.args.get('reconfigure') == '1'
+                          ) if request.values.get('reconfigure') == '1'
                           else url_for('reflector_page') }}">
                     Back
                 </a>

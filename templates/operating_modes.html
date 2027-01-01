@@ -1,0 +1,151 @@
+
+<!DOCTYPE html>
+<html lang="en" class="light-theme">
+<head>
+    <meta charset="UTF-8">
+    <title>Repeater Operating Modes</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+    <link rel="icon" href="{{ url_for('static', filename='svxlink.ico') }}">
+</head>
+<body>
+<main class="page">
+    <section class="card">
+
+        <div class="page-header">
+            <img class="page-icon"
+                 src="{{ url_for('static', filename='svxlink.ico') }}"
+                 alt="SvxLink icon">
+
+            <div class="page-heading">
+                <h1>Repeater Operating Modes</h1>
+                <p>Select the operating modes required
+                   for your MMDVM repeater.</p>
+            </div>
+        </div>
+
+        {% if error %}
+            <p class="error">{{ error }}</p>
+        {% endif %}
+
+        <div class="status-box">
+            <strong>Callsign:</strong>
+            {{ model.node.callsign }}<br>
+
+            <strong>Station type:</strong>
+            Duplex repeater
+        </div>
+
+        <form action="{{ url_for('operating_modes_page') }}"
+              method="post">
+
+            {% if request.values.get('reconfigure') == '1' %}
+                <input type="hidden"
+                       name="reconfigure"
+                       value="1">
+            {% endif %}
+
+            <div class="option-group">
+
+                {% if capabilities.fm %}
+                    <div class="radio-row">
+                        <input type="radio"
+                               id="mode_fm"
+                               name="operating_mode"
+                               value="fm"
+                               required
+                               {% if operating_mode == 'fm' %}
+                                   checked
+                               {% endif %}>
+
+                        <label for="mode_fm">
+                            <strong>FM repeater</strong>
+                            <p>
+                                Analogue FM operation using
+                                MMDVMHost, SVXBridge and SvxLink.
+                            </p>
+                        </label>
+                    </div>
+                {% endif %}
+
+                {% if capabilities.dmr %}
+                    <div class="radio-row">
+                        <input type="radio"
+                               id="mode_dmr"
+                               name="operating_mode"
+                               value="dmr"
+                               required
+                               {% if operating_mode == 'dmr' %}
+                                   checked
+                               {% endif %}>
+
+                        <label for="mode_dmr">
+                            <strong>DMR repeater</strong>
+                            <p>
+                                Digital DMR operation using
+                                MMDVMHost and DMRGateway.
+                            </p>
+                        </label>
+                    </div>
+                {% endif %}
+
+                {% if capabilities.fm and capabilities.dmr %}
+                    <div class="radio-row">
+                        <input type="radio"
+                               id="mode_fm_dmr"
+                               name="operating_mode"
+                               value="fm_dmr"
+                               required
+                               {% if operating_mode == 'fm_dmr' %}
+                                   checked
+                               {% endif %}>
+
+                        <label for="mode_fm_dmr">
+                            <strong>Combined FM/DMR repeater</strong>
+                            <p>
+                                Analogue and digital operation
+                                using MMDVMHost, DMRGateway,
+                                SVXBridge and SvxLink.
+                            </p>
+                        </label>
+                    </div>
+                {% endif %}
+
+            </div>
+
+            <div class="note">
+                Combined operation permits both FM and DMR
+                on the same repeater hardware. MMDVMHost
+                manages the active radio mode.
+                It does not provide simultaneous independent
+                FM and DMR transmissions.
+            </div>
+
+            <div class="note">
+                Previously configured parameters are retained
+                when an operating mode is disabled.
+            </div>
+
+            <div class="button-row">
+                <a class="button-secondary"
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('node_page') }}{% endif %}">
+                    Back
+                </a>
+
+                <button class="button-primary" type="submit">
+                    Continue
+                </button>
+            </div>
+
+        </form>
+    </section>
+
+    <footer class="site-footer">
+        SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
+        SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
+        {{ version_info.dashboard_name }} |
+        SvxLink Package {{ version_info.package }} |
+        SvxLink {{ version_info.engine }}
+    </footer>
+</main>
+</body>
+</html>

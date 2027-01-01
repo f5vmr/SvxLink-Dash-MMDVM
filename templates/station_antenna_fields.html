@@ -1,0 +1,45 @@
+<div class="field-group">
+    <label class="label" for="antenna_gain">
+        Antenna gain, dBd
+    </label>
+
+    <input
+        class="input-field"
+        id="antenna_gain"
+        name="antenna_gain"
+        type="number"
+        step="0.1"
+        value="{{ node_info.get('antenna_gain', '') }}"
+        placeholder="0"
+    >
+</div>
+
+<div class="field-group">
+    <label class="label" for="antenna_height_unit">
+        Antenna height unit
+    </label>
+
+    <select
+        class="input-field"
+        id="antenna_height_unit"
+        name="antenna_height_unit"
+    >
+        <option
+            value="m"
+            {% if node_info.get("antenna_height_unit", "m") == "m" %}selected{% endif %}
+        >
+            Metres
+        </option>
+
+        <option
+            value="feet"
+            {% if node_info.get("antenna_height_unit", "m") == "feet" %}selected{% endif %}
+        >
+            Feet
+        </option>
+    </select>
+
+    <div class="note">
+        Antenna height means height above the surrounding terrain.
+    </div>
+</div>

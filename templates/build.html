@@ -117,7 +117,7 @@
                     </button>
                 {% else %}
                     <a class="button-primary"
-                       href="{{ url_for('topology_page', reconfigure='1') if is_multi_port else url_for('reconfigure_page') }}">
+                       href="{{ url_for('reconfigure_page') }}"
                         Resolve Configuration Issues
                     </a>
                 {% endif %}

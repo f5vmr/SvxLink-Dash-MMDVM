@@ -38,7 +38,7 @@
             <p class="error">{{ error }}</p>
         {% endif %}
 
-        <form action="/echolink" method="post">
+        <form action="{{ url_for('echolink_page') }}" method="post">
             {% if return_to %}
                 <input type="hidden"
                        name="return_to"

@@ -8,6 +8,10 @@ from models.node_model import (
     is_multiport_model,
 )
 from renderers.template_engine import render_config_template
+from services.modem_radio_configuration import (
+    calculate_repeater_offset_khz,
+    frequency_to_mhz,
+)
 from services.hardware_service import get_architecture_label
 import platform
 from services.topology_ports import (
@@ -1692,50 +1696,44 @@ def get_location_info_callsign(model):
 
 def render_location_info(model):
     """
-    Render the optional installation-wide LocationInfo section.
-
-    LocationInfo represents the selected primary port in a multi-port
-    installation, or the only radio logic in a single-port installation.
+    Render the optional SvxLink LocationInfo section using
+    the common station and MMDVM radio configuration.
     """
 
     location_info = model.get("location_info", {})
+    mmdvm = model.get("mmdvm", {})
+
+    if not mmdvm.get("fm", {}).get("enabled"):
+        return ""
 
     if not location_info.get("enabled"):
         return ""
 
     node_info = model.get("node_info", {})
-    primary_port_id = get_primary_port_id(model)
-    primary_node = {}
 
-    if primary_port_id is not None:
-        primary_node = model.get("nodes", {}).get(primary_port_id, {})
-
-    primary_role = (
-        primary_node.get("role")
-        or model.get("node", {}).get("type")
-        or "simplex"
+    tx_frequency = frequency_to_mhz(
+        mmdvm.get("tx_frequency")
     )
 
-    tx_frequency = str(
-        node_info.get("tx_freq")
-        or primary_node.get("tx_freq")
-        or ""
-    ).strip()
+    offset_khz = calculate_repeater_offset_khz(
+        mmdvm.get("rx_frequency"),
+        mmdvm.get("tx_frequency"),
+    )
 
-    tx_offset_raw = location_info.get("tx_offset_khz", 0)
+    if not tx_frequency or offset_khz is None:
+        raise ValueError(
+            "MMDVM radio frequencies are required for LocationInfo."
+        )
 
-    try:
-        tx_offset = int(tx_offset_raw)
-    except (TypeError, ValueError):
-        try:
-            tx_offset = int(float(str(tx_offset_raw).strip()))
-        except (TypeError, ValueError):
-            tx_offset = 0
+    if not -9990 <= offset_khz <= 9990:
+        raise ValueError(
+            "Repeater shift exceeds the SvxLink LocationInfo range."
+        )
 
-    if tx_offset == 0:
-        tx_offset_value = "0"
-    else:
-        tx_offset_value = f"{tx_offset:+d}"
+    tx_offset = int(offset_khz)
+    tx_offset_value = (
+        f"{tx_offset:+d}" if tx_offset else "0"
+    )
 
     tx_power = str(node_info.get("tx_power") or "0").strip()
 
@@ -1766,7 +1764,7 @@ def render_location_info(model):
         antenna_height = "0"
 
     antenna_height_unit = str(
-        location_info.get("antenna_height_unit") or "m"
+        node_info.get("antenna_height_unit") or "m"
     ).strip().lower()
 
     if antenna_height_unit not in ("m", "feet"):
@@ -1774,7 +1772,7 @@ def render_location_info(model):
 
     antenna_height_value = f"{antenna_height}{antenna_height_unit}"
 
-    symbol = "/r" if primary_role == "repeater" else "/n"
+    symbol = "/r"
 
     echolink_enabled = bool(model.get("echolink", {}).get("enabled"))
     publish_echolink_status = bool(
@@ -1818,7 +1816,7 @@ def render_location_info(model):
             "FREQUENCY": tx_frequency or "0",
             "TX_OFFSET": tx_offset_value,
             "TX_POWER": tx_power or "0",
-            "ANTENNA_GAIN": str(location_info.get("antenna_gain") or "0").strip(),
+            "ANTENNA_GAIN": str(node_info.get("antenna_gain") or "0").strip(),
             "ANTENNA_HEIGHT": antenna_height_value,
             "ANTENNA_DIR": antenna_direction,
             "BEACON_INTERVAL": location_info.get("beacon_interval", 10),

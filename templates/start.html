@@ -18,9 +18,7 @@
         </div>
 
          <div class="note">
-            Choose the build route by hardware preparation needs, not only by the number of radio ports.
-            A normal one-radio node can use the generic single-channel route. Any ICS board, including ICS 1x,
-            should use the multichannel/ICS route because it requires board-specific setup.
+         <p>Configure your MMDVM repeater for FM, DMR or combined FM/DMR operation.</p>
         </div>
 
         <div class="note">
@@ -70,6 +68,37 @@
 
             <div class="button-row">
                 <button class="button-primary" type="submit">Continue</button>
+            </div>
+        </form>
+                <div class="note">
+            This dashboard provides configuration and administration
+            of duplex MMDVM repeaters, including FM and DMR operation.
+        </div>
+
+        <div class="form-section">
+            <div class="label">Configuration includes</div>
+
+            <ul>
+                <li>Host platform and MMDVM modem selection</li>
+                <li>Serial communication parameters</li>
+                <li>Repeater identity and radio frequencies</li>
+                <li>FM and DMR operating modes</li>
+                <li>Modem radio parameters</li>
+                <li>DMRGateway network configuration</li>
+                <li>SVXBridge and SvxLink integration</li>
+            </ul>
+        </div>
+
+        <div class="note">
+            Configuration pages will be presented according to
+            the selected operating modes.
+        </div>
+
+        <form action="{{ url_for('start') }}" method="post">
+            <div class="button-row">
+                <button class="button-primary" type="submit">
+                    Continue
+                </button>
             </div>
         </form>
     </section>

@@ -18,19 +18,12 @@
         </div>
 
         <div class="note">
-            Choose the settings you want to change. Saving normally returns
-            you to the Build page, where you can apply the saved settings.
+            Choose the configuration settings you want to change.
+            Saved settings can be reviewed before being applied.
+            Configuration options are determined by the selected
+            operating modes.
             Some changes require associated settings to be completed first.
-            The hardware platform is preserved.
         </div>
-
-        {% if is_multi_port %}
-            <div class="note">
-                This is a multi-port build. Port-specific options are shown for each
-                enabled port so that individual port settings can be corrected without
-                forcing a full rebuild from the beginning.
-            </div>
-        {% endif %}
 
         {% if error %}
             <p class="error">{{ error }}</p>
@@ -39,23 +32,30 @@
         <form action="{{ url_for('reconfigure_page') }}" method="post">
             <div class="form-section">
                 <label class="label" for="target">Configuration section</label>
-
-                <select id="target" name="target" required>
-                    <option value="">Select a section...</option>
-                    {% for target in reconfigure_targets %}
-                        <option value="{{ target.id }}">{{ target.label }}</option>
-                    {% endfor %}
-                </select>
+                    <select id="target" name="target" required>
+                        <option value="">Select a section...</option>
+                        {% for category, targets in reconfigure_targets|groupby('category') %}
+                            <optgroup label="{{ category }}">
+                                {% for target in targets %}
+                                    <option value="{{ target.id }}">
+                                        {{ target.label }}
+                                    </option>
+                                {% endfor %}
+                            </optgroup>
+                        {% endfor %}
+                    </select>
             </div>
 
             <div class="form-section">
                 <div class="label">Available actions</div>
-
-                {% for target in reconfigure_targets %}
-                    <p>
-                        <strong>{{ target.label }}</strong><br>
-                        {{ target.description }}
-                    </p>
+                {% for category, targets in reconfigure_targets|groupby('category') %}
+                    <h3>{{ category }}</h3>
+                    {% for target in targets %}
+                        <p>
+                            <strong>{{ target.label }}</strong><br>
+                            {{ target.description }}
+                        </p>
+                    {% endfor %}
                 {% endfor %}
             </div>
 

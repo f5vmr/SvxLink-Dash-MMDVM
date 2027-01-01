@@ -87,13 +87,9 @@
                 </p>
 
                 <p>
-                    The callsign used for this connection will be the
-                    primary callsign from this build:
+                    The callsign used for this reflector connection will be
+                    the configured repeater callsign:
                     <strong>{{ primary_callsign }}</strong>.
-                    {% if is_multiport and primary_port_id %}
-                        This is supplied by the selected primary Port
-                        {{ primary_port_id }}.
-                    {% endif %}
                 </p>
 
                 <p>
@@ -113,7 +109,7 @@
 
             <div class="button-row">
                 <a class="button-secondary"
-                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% elif is_multiport %}{{ url_for('port_repeater_page') }}{% else %}{{ url_for('modules_page') }}{% endif %}">
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('modules_page') }}{% endif %}">
                     Back
                 </a>
 

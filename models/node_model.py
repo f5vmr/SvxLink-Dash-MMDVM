@@ -11,9 +11,12 @@ This file defines the authoritative configuration model used by:
 """
 
 from copy import deepcopy
+from services.mmdvm_validation_service import (
+    validate_mmdvm_configuration,
+)
 
 
-SUPPORTED_NODE_TYPES = {"simplex", "repeater"}
+SUPPORTED_NODE_TYPES = {"repeater"}
 
 SUPPORTED_IDENT_MODES = {
     "none",
@@ -49,48 +52,113 @@ SUPPORTED_DOWN_TONES = {
     "none",
 }
 
-STANDARD_SQUELCH_METHODS = (
-    "hidraw",
-    "gpiod",
-    "serial",
-    "ctcss",
-)
-
-ADVANCED_SQUELCH_METHODS = (
-    "vox",
-    "siglev",
-    "combine",
-)
-
-MANUAL_SQUELCH_DETECTORS = (
-    "evdev",
-    "pty",
-    "rtl_sdr",
-)
-
-SUPPORTED_SQUELCH_METHODS = (
-    *STANDARD_SQUELCH_METHODS,
-)
-
 SUPPORTED_INTERFACE_MODES = {
-    "hidraw",
-    "gpiod",
-    "hybrid",
-    "serial",
+    "mmdvm",
 }
-NANOPI_NEO_GPIO_DEFAULTS = {
-    "sql": {
-        "chip": "gpiochip0",
-        "line": 203,
-        "active": "high",
-    },
-    "ptt": {
-        "chip": "gpiochip0",
-        "line": 6,
-    },
-}
+
 DEFAULT_MODEL = {
     "schema_version": 2,
+
+    "modem": {
+        "profile_id": None,
+        "protocol": "uart",
+        "serial_device": None,
+        "baudrate": None,
+    },
+
+    "mmdvm": {
+        "dmr_id": None,
+        "duplex": True,
+        "rx_frequency": None,
+        "tx_frequency": None,
+        "timeout": 240,
+        "rf_mode_hang": 10,
+        "net_mode_hang": 3,
+
+        "radio": {
+            "tx_invert": False,
+            "rx_invert": False,
+            "ptt_invert": False,
+            "tx_delay": 100,
+            "rx_offset": 0,
+            "tx_offset": 0,
+            "dmr_delay": 0,
+            "rx_level": 50,
+            "tx_level": 50,
+            "rx_dc_offset": 0,
+            "tx_dc_offset": 0,
+            "rf_level": 100,
+            "cw_id_tx_level": 50,
+            "dmr_tx_level": 50,
+            "fm_tx_level": 50,
+            "use_cos_as_lockout": False,
+        },
+
+        "fm": {
+            "enabled": True,
+            "link_mode": True,
+            "access_mode": 1,
+            "ctcss_frequency": None,
+            "ctcss_threshold": 30,
+            "ctcss_level": 20,
+            "cos_invert": False,
+            "noise_squelch": False,
+            "squelch_threshold": 30,
+            "hang_time": 7,
+            "rf_audio_boost": 1,
+            "max_dev_level": 90,
+            "ext_audio_boost": 1,
+            "pre_emphasis": True,
+            "de_emphasis": True,
+            "tx_audio_gain": 1.0,
+            "rx_audio_gain": 1.0,
+        },
+
+        "dmr": {
+            "enabled": True,
+            "color_code": 1,
+            "slot1": True,
+            "slot2": True,
+            "call_hang": 3,
+            "tx_hang": 4,
+            "jitter": 360,
+            "beacons": False,
+            "talker_alias": True,
+        },
+    },
+
+    "dmrgateway": {
+        "enabled": True,
+        "timeout": 10,
+        "host_address": "127.0.0.1",
+        "host_port": 62032,
+        "local_address": "127.0.0.1",
+        "local_port": 62031,
+        "rule_trace": False,
+        "networks": [],
+    },
+
+    "svxbridge": {
+        "mmdvm_address": "127.0.0.1",
+        "mmdvm_port": 3810,
+        "local_address": "127.0.0.1",
+        "local_port": 4810,
+
+        "svxlink_address": "127.0.0.1",
+        "svxlink_port": 4937,
+        "local_svxlink_address": "127.0.0.1",
+        "local_svxlink_port": 4938,
+
+        "rx_gain": 100,
+        "tx_gain": 100,
+
+        "sql_pty": "/dev/shm/mmdvm_sql",
+        "ptt_pty": "/dev/shm/mmdvm_ptt",
+    },
+
+    "brandmeister": {
+        "api_enabled": False,
+    },
 
     "build": {
         "intent": "single_channel",
@@ -107,14 +175,14 @@ DEFAULT_MODEL = {
     },
 
     "node": {
-        "type": None,
+        "type": "repeater",
         "callsign": None,
         "language": "en_US",
     },
     "interface": {
-        "mode": "hidraw",
-        "sql_source": "hidraw",
-        "ptt_source": "hidraw",
+        "mode": "mmdvm",
+        "sql_source": "pty",
+        "ptt_source": "pty",
     },
     "reflector": {
         "enabled": False,
@@ -200,8 +268,6 @@ DEFAULT_MODEL = {
             "status_server_list": "aprs.echolink.org:5199",
             "narrow": True,
             "tx_offset_khz": 0,
-            "antenna_gain": "",
-            "antenna_height_unit": "m",
             "beacon_interval": 10,
             "comment": "",
         },
@@ -324,9 +390,6 @@ def new_node_model(platform=None):
             "name": platform.get("name"),
             "supported": bool(platform.get("supported")),
         }
-
-        if platform_id == "nanopi_neo":
-            model["gpio"] = deepcopy(NANOPI_NEO_GPIO_DEFAULTS)
 
     return model
 
@@ -649,50 +712,14 @@ def validate_model(model):
 
     errors = []
     
-    multiport = is_multiport_model(model)
-
     node_type = model.get("node", {}).get("type")
     callsign = model.get("node", {}).get("callsign")
 
-    if multiport:
-        nodes = model.get("nodes", {})
-        enabled_ports = model.get("ports", {}).get("enabled", [])
+    if node_type not in SUPPORTED_NODE_TYPES:
+        errors.append("Node type must be repeater.")
 
-        if not enabled_ports:
-            errors.append("At least one port must be enabled.")
-
-        if not nodes:
-            errors.append("Port configuration is required.")
-
-        for port in enabled_ports:
-            port_id = str(port)
-            node = nodes.get(port_id, {})
-
-            if node.get("role") not in ("simplex", "repeater"):
-                errors.append(
-                    f"Port {port_id} type must be simplex or repeater."
-                )
-
-            if not node.get("callsign"):
-                errors.append(
-                    f"Port {port_id} callsign is required."
-                )
-            errors.extend(
-                validate_ctcss_talkgroup_configuration(
-                    node.get("ctcss_to_tg"),
-                    node.get("squelch", {}),
-                    label=(
-                        f"Port {port_id} CTCSS TalkGroup "
-                        "selection"
-                    ),
-                )
-            )
-    else:
-        if node_type not in SUPPORTED_NODE_TYPES:
-            errors.append("Node type must be simplex or repeater.")
-
-        if not callsign:
-            errors.append("Callsign is required.")
+    if not callsign:
+        errors.append("Callsign is required.")
 
     short_ident = model.get("ident", {}).get("short", {})
     long_ident = model.get("ident", {}).get("long", {})
@@ -740,27 +767,12 @@ def validate_model(model):
     if closedown_mode not in SUPPORTED_DOWN_TONES:
         errors.append("Close-down tone mode is invalid.")
     
-    if not multiport:
-        interface_mode = model.get(
-            "interface",
-            {},
-        ).get("mode")
+    interface_mode = model.get("interface", {}).get("mode")
 
-        if interface_mode not in SUPPORTED_INTERFACE_MODES:
-            errors.append("Interface mode is invalid.")
+    if interface_mode not in SUPPORTED_INTERFACE_MODES:
+        errors.append("Interface mode must be MMDVM.")
 
-        errors.extend(
-            validate_squelch_configuration(
-                model.get("squelch", {}),
-            )
-        )
-
-        errors.extend(
-            validate_ctcss_talkgroup_configuration(
-                model.get("ctcss_to_tg"),
-                model.get("squelch", {}),
-            )
-        )
+    errors.extend(validate_mmdvm_configuration(model))
 
     reflector = model.get("reflector", {})
 
@@ -1046,44 +1058,20 @@ def set_roger(model, roger_mode):
 
 def set_interface_mode(model, mode):
     """
-    Set physical SQL/PTT control interface.
+    Set the MMDVM repeater interface.
 
-    gpiod:
-        SQL = GPIOD
-        PTT = GPIOD
-
-    hidraw:
-        SQL = HIDRAW
-        PTT = HIDRAW
-
-    hybrid:
-        SQL = GPIOD
-        PTT = HIDRAW
+    SQL and PTT signalling are provided by SVXBridge
+    through pseudo-terminal devices.
     """
 
-    if mode == "gpiod":
-        model["interface"] = {
-            "mode": "gpiod",
-            "sql_source": "gpiod",
-            "ptt_source": "gpiod",
-        }
-
-    elif mode == "hidraw":
-        model["interface"] = {
-            "mode": "hidraw",
-            "sql_source": "hidraw",
-            "ptt_source": "hidraw",
-        }
-
-    elif mode == "hybrid":
-        model["interface"] = {
-            "mode": "hybrid",
-            "sql_source": "gpiod",
-            "ptt_source": "hidraw",
-        }
-
-    else:
+    if mode != "mmdvm":
         raise ValueError(f"Unsupported interface mode: {mode}")
+
+    model["interface"] = {
+        "mode": "mmdvm",
+        "sql_source": "pty",
+        "ptt_source": "pty",
+    }
 
     return model
 

@@ -1,23 +1,24 @@
+
 <!DOCTYPE html>
 <html lang="en" class="light-theme">
 <head>
     <meta charset="UTF-8">
-    <title>Node Type</title>
+    <title>Repeater Identity</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
-
+    <link rel="icon" href="{{ url_for('static', filename='svxlink.ico') }}">
 </head>
 <body>
 <main class="page">
     <section class="card">
+
         <div class="page-header">
-            <img class="page-icon" src="{{ url_for('static', filename='svxlink.ico') }}" alt="SvxLink icon">
+            <img class="page-icon"
+                 src="{{ url_for('static', filename='svxlink.ico') }}"
+                 alt="SvxLink icon">
+
             <div class="page-heading">
-                <h1>Node Type</h1>
-                <p>Choose the type of SvxLink station you are building.</br>
-                A simplex node is a standalone station that transmits and receives on the same frequency,</br>
-                while a repeater node is connected to a radio transmitter and receiver and can be used with a</br>
-                duplexer to operate on separate transmit and receive frequencies.</p>
-                <p>The node type can be changed later if needed, but the <b>callsign cannot be changed </b>after this step.</p>
+                <h1>Repeater Identity</h1>
+                <p>Configure the identity of your MMDVM repeater.</p>
             </div>
         </div>
 
@@ -25,98 +26,69 @@
             <p class="error">{{ error }}</p>
         {% endif %}
 
-        <form action="/node" method="post">
-            {% if request.args.get("reconfigure") == "1" %}
+        <div class="status-box">
+            <strong>Station type:</strong> Duplex repeater<br>
+            <strong>Host platform:</strong> {{ model.platform.name }}
+        </div>
+
+        <div class="note">
+            The repeater callsign will be used consistently
+            throughout the MMDVMHost, DMRGateway and SvxLink
+            configurations, according to the enabled operating modes.
+        </div>
+
+        <form action="{{ url_for('node_page') }}" method="post">
+
+            {% if request.values.get('reconfigure') == '1' %}
                 <input type="hidden" name="reconfigure" value="1">
             {% endif %}
-            <div class="option-group">
-                <div class="radio-row">
-                    <input type="radio" id="simplex" name="node_type" value="simplex"
-                           {% if model.node.type != 'repeater' %}checked{% endif %}>
-                    <label for="simplex">Simplex node</label>
-                </div>
-
-                <div class="radio-row">
-                    <input type="radio" id="repeater" name="node_type" value="repeater"
-                           {% if model.node.type == 'repeater' %}checked{% endif %}>
-                    <label for="repeater">Repeater node</label>
-                </div>
-            </div>
 
             <div class="field-group">
-                <label class="label" for="callsign">Callsign</label>
+                <label class="label" for="callsign">
+                    Repeater callsign
+                </label>
+
                 <input class="input-field"
                        type="text"
                        id="callsign"
                        name="callsign"
-                       value="{{ model.node.callsign or '' }}"
-                       placeholder="Enter callsign"
+                       value="{{ callsign }}"
+                       placeholder="Enter repeater callsign"
                        autocomplete="off"
-                       oninput="this.value = this.value.toUpperCase();">
+                       oninput="this.value = this.value.toUpperCase();"
+                       required>
             </div>
-            <div class="form-section">
-                <div class="label">Audio Response</div>
-                <div class="note">
-                    <strong>Audio emphasis guidance</strong>
 
-                    <p>
-                        Leave pre-emphasis and de-emphasis disabled unless the radio
-                        interface uses a flat or discriminator-level audio path that
-                        specifically requires them.
-                    </p>
-
-                    <p>
-                        Applying de-emphasis to audio that has already been
-                        de-emphasised by the radio may prevent reliable DTMF decoding.
-                    </p>
-                </div>
-                <div class="radio-row">
-                    <input
-                        type="checkbox"
-                        id="deemphasis"
-                        name="deemphasis"
-                        value="1"
-                        {% if model.get("audio", {}).get("deemphasis", False) %}checked{% endif %}
-                    >
-                    <label for="deemphasis">
-                        Enable receive de-emphasis
-                    </label>
-                </div>
-
-                <div class="radio-row">
-                    <input
-                        type="checkbox"
-                        id="preemphasis"
-                        name="preemphasis"
-                        value="1"
-                        {% if model.get("audio", {}).get("preemphasis", False) %}checked{% endif %}
-                    >
-                    <label for="preemphasis">
-                        Enable transmit pre-emphasis
-                    </label>
-                </div>
-
-                <div class="note">
-                    Enable these SvxLink audio filters when required by the
-                    radio audio path, particularly when using flat or
-                    discriminator audio.
-                </div>
+            <div class="note">
+                The repeater must use its assigned callsign.
+                Where DMR operation is enabled, the associated
+                DMR ID will be configured separately.
             </div>
+
             <div class="button-row">
                 <a class="button-secondary"
                    href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('timezone_page') }}{% endif %}">
                     Back
                 </a>
-                <button class="button-primary" type="submit">Continue</button>
+
+                <button class="button-primary" type="submit">
+                    {% if request.values.get('reconfigure') == '1' %}
+                        Save
+                    {% else %}
+                        Continue
+                    {% endif %}
+                </button>
             </div>
+
         </form>
     </section>
+
     <footer class="site-footer">
-    SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
-    SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
-    Dashboard {{ version_info.dashboard_name }}|
-    SvxLink Package {{ version_info.package }} |
-    SvxLink {{ version_info.engine }}
+        SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
+        SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
+        {{ version_info.dashboard_name }} |
+        SvxLink Package {{ version_info.package }} |
+        SvxLink {{ version_info.engine }}
     </footer>
 </main>
 </body>

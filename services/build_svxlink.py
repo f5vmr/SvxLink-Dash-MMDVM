@@ -106,10 +106,7 @@ def validate_build(model):
 
     validation_errors = validate_model(model)
     validation_errors.extend(
-        validate_node_information(
-            model.get("node_info", {}),
-            model.get("location_info", {}),
-        )
+        validate_node_information(model)
     )
 
     if is_multiport_model(model):

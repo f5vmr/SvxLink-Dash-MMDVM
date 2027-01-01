@@ -1,0 +1,264 @@
+
+<!DOCTYPE html>
+<html lang="en" class="light-theme">
+<head>
+    <meta charset="UTF-8">
+    <title>Modem Radio Configuration</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+    <link rel="icon" href="{{ url_for('static', filename='svxlink.ico') }}">
+</head>
+<body>
+<main class="page">
+    <section class="card">
+
+        <div class="page-header">
+            <img class="page-icon"
+                 src="{{ url_for('static', filename='svxlink.ico') }}"
+                 alt="SvxLink icon">
+
+            <div class="page-heading">
+                <h1>Modem Radio Configuration</h1>
+                <p>Configure the common MMDVM repeater radio parameters.</p>
+            </div>
+        </div>
+
+        {% for error in errors %}
+            <p class="error">{{ error }}</p>
+        {% endfor %}
+
+        <div class="status-box">
+            <strong>Callsign:</strong>
+            {{ model.node.callsign }}<br>
+
+            <strong>Station type:</strong>
+            Duplex repeater<br>
+
+            <strong>Operating modes:</strong>
+            {% if model.mmdvm.fm.enabled %}FM{% endif %}
+            {% if model.mmdvm.fm.enabled and model.mmdvm.dmr.enabled %}
+                /
+            {% endif %}
+            {% if model.mmdvm.dmr.enabled %}DMR{% endif %}
+        </div>
+
+        <form action="{{ url_for('modem_radio_page') }}"
+              method="post">
+
+            {% if request.values.get('reconfigure') == '1' %}
+                <input type="hidden"
+                       name="reconfigure"
+                       value="1">
+            {% endif %}
+
+            <div class="form-section">
+                <div class="label">Repeater frequencies</div>
+
+                <div class="field-group">
+                    <label class="label" for="rx_frequency">
+                        Repeater Receive frequency (MHz)
+                    </label>
+
+                    <input class="input-field"
+                           type="number"
+                           id="rx_frequency"
+                           name="rx_frequency"
+                           value="{{ values.rx_frequency }}"
+                           step="0.0001"
+                           min="0.0001"
+                           max="4294.9672"
+                           required>
+                </div>
+
+                <div class="field-group">
+                    <label class="label" for="tx_frequency">
+                        Repeater Transmit frequency (MHz)
+                    </label>
+
+                    <input class="input-field"
+                           type="number"
+                           id="tx_frequency"
+                           name="tx_frequency"
+                           value="{{ values.tx_frequency }}"
+                           step="0.0001"
+                           min="0.0001"
+                           max="4294.9672"
+                           required>
+                </div>
+
+                <div class="status-box">
+                    <strong>Repeater shift:</strong>
+                    <span id="repeater_shift">Not calculated</span>
+                </div>
+
+                <div class="note">
+                    Frequencies are entered from the repeater's
+                    perspective, not that of the mobile station.
+                </div>
+            </div>
+
+            <div class="form-section">
+                <div class="label">Signal polarity</div>
+
+                {% for field, label in [
+                    ('tx_invert', 'Invert TX audio'),
+                    ('rx_invert', 'Invert RX audio'),
+                    ('ptt_invert', 'Invert PTT'),
+                    ('use_cos_as_lockout', 'Use COS as lockout')
+                ] %}
+
+                    <div class="radio-row">
+                        <input type="checkbox"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="1"
+                               {% if values.get(field) %}checked{% endif %}>
+
+                        <label for="{{ field }}">
+                            {{ label }}
+                        </label>
+                    </div>
+
+                {% endfor %}
+
+                <div class="note">
+                    Signal polarity must match the connected
+                    radio equipment and modem hardware.
+                </div>
+            </div>
+
+            {% for section, fields in [
+                ('Timing parameters', [
+                    'tx_delay',
+                    'dmr_delay'
+                ]),
+                ('Frequency and DC offsets', [
+                    'rx_offset',
+                    'tx_offset',
+                    'rx_dc_offset',
+                    'tx_dc_offset'
+                ]),
+                ('Common radio levels', [
+                    'rx_level',
+                    'tx_level',
+                    'rf_level'
+                ]),
+                ('Mode-specific transmit levels', [
+                    'cw_id_tx_level',
+                    'dmr_tx_level',
+                    'fm_tx_level'
+                ])
+            ] %}
+
+                <div class="form-section">
+                    <div class="label">{{ section }}</div>
+
+                    {% for field in fields %}
+
+                        {% set minimum, maximum, label =
+                            radio_integer_fields[field] %}
+
+                        <div class="field-group">
+                            <label class="label" for="{{ field }}">
+                                {{ label }}
+
+                                {% if field == 'tx_delay' %}
+                                    (ms)
+                                {% elif field in ('rx_offset', 'tx_offset') %}
+                                    (Hz)
+                                {% elif field.endswith('_level') %}
+                                    (%)
+                                {% endif %}
+                            </label>
+
+                            <input class="input-field"
+                                   type="number"
+                                   id="{{ field }}"
+                                   name="{{ field }}"
+                                   value="{{ values.get(field, '') }}"
+                                   min="{{ minimum }}"
+                                   max="{{ maximum }}"
+                                   step="1"
+                                   required>
+                        </div>
+
+                    {% endfor %}
+                </div>
+
+            {% endfor %}
+
+            <div class="note">
+                <strong>Radio calibration</strong>
+
+                <p>
+                    The initial radio parameters are not a
+                    substitute for RF calibration.
+                    MMDVMCal will be used to establish the
+                    correct audio levels, frequency offsets
+                    and modulation characteristics.
+                </p>
+
+                <p>
+                    Saving this page does not key the
+                    transmitter or communicate with the modem.
+                </p>
+            </div>
+
+            <div class="button-row">
+                <a class="button-secondary"
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('operating_modes_page') }}{% endif %}">
+                    Back
+                </a>
+
+                <button class="button-primary" type="submit">
+                    Continue
+                </button>
+            </div>
+
+        </form>
+    </section>
+
+    <footer class="site-footer">
+        SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
+        SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
+        {{ version_info.dashboard_name }} |
+        SvxLink Package {{ version_info.package }} |
+        SvxLink {{ version_info.engine }}
+    </footer>
+</main>
+
+<script>
+    function updateRepeaterShift() {
+        const rx = document.getElementById("rx_frequency");
+        const tx = document.getElementById("tx_frequency");
+        const output = document.getElementById("repeater_shift");
+
+        if (rx.value === "" || tx.value === "") {
+            output.textContent = "Not calculated";
+            return;
+        }
+
+        const rxHz = Math.round(Number(rx.value) * 1000000);
+        const txHz = Math.round(Number(tx.value) * 1000000);
+
+        if (!Number.isFinite(rxHz) || !Number.isFinite(txHz)) {
+            output.textContent = "Invalid frequency";
+            return;
+        }
+
+        const shift = (txHz - rxHz) / 1000000;
+
+        output.textContent =
+            (shift > 0 ? "+" : "") +
+            shift.toFixed(6) + " MHz";
+    }
+
+    document.getElementById("rx_frequency")
+        .addEventListener("input", updateRepeaterShift);
+
+    document.getElementById("tx_frequency")
+        .addEventListener("input", updateRepeaterShift);
+
+    updateRepeaterShift();
+</script>
+</body>
+</html>

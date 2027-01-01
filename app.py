@@ -33,7 +33,6 @@ from services.svxlink_config_discovery import (
     DEFAULT_SVXLINK_CONFIG,
     discover_audio_sections,
 )
-
 from services.sound_calibration import (
     get_svxlink_service_state,
     stop_svxlink_for_calibration,
@@ -46,10 +45,35 @@ from services.sound_calibration import (
     get_devcal_tx_state,
     toggle_devcal_tx,
 )
-
 from services.hardware_profile_service import (
     list_hardware_profiles,
     load_hardware_profile,
+)
+from services.modem_profile_service import (
+    list_modem_profiles,
+    load_modem_profile,
+    get_modem_capabilities,
+    get_modem_serial_defaults,
+)
+from services.modem_radio_configuration import (
+    RADIO_INTEGER_FIELDS,
+    RADIO_BOOLEAN_FIELDS,
+    frequency_to_mhz,
+    parse_modem_radio_form,
+    calculate_repeater_offset_khz,
+)
+from services.mmdvm_fm_configuration import (
+    FM_INTEGER_FIELDS,
+    FM_FLOAT_FIELDS,
+    FM_BOOLEAN_FIELDS,
+    parse_mmdvm_fm_form,
+)
+from services.svxbridge_configuration import (
+    BRIDGE_ADDRESS_FIELDS,
+    BRIDGE_PORT_FIELDS,
+    BRIDGE_GAIN_FIELDS,
+    BRIDGE_PTY_FIELDS,
+    parse_svxbridge_form,
 )
 from services.dual_usb_service import (
     inspect_dual_usb_hardware,
@@ -357,97 +381,6 @@ def detect_platform():
     return hw_platforms.get_platform_profile()
 
 # =========================================================
-# Hardware Profiles
-# =========================================================
-
-
-@app.route("/hardware-profiles")
-def hardware_profiles():
-    profiles = list_hardware_profiles()
-    return render_template("hardware_profiles.html", profiles=profiles)
-
-
-# =========================================================
-# GPIOD Support
-# =========================================================
-# services/platform_service.py
-
-def detect_gpiod_support():
-    """
-    Return True if this system exposes Linux GPIO character devices.
-    """
-
-    return any(Path("/dev").glob("gpiochip*"))
-
-
-def platform_supports_gpiod(model):
-    """
-    Decide whether GPIOD options should be shown.
-
-    Explicit platform setting wins.
-    Runtime detection is fallback.
-    """
-
-    platform = model.get("platform", {})
-
-    if "supports_gpiod" in platform:
-        return bool(platform["supports_gpiod"])
-
-    return detect_gpiod_support()
-# =========================================================
-# Node model defaults
-# =========================================================
-
-
-def default_node_model():
-    """
-    This is the authoritative in-memory model.
-    svxlink.conf should eventually be generated from this.
-    """
-
-    return {
-        "platform": detect_platform(),
-        "node_type": None,          # simplex | repeater
-        "callsign": None,
-        "language": "en_US",
-
-        "reflector": {
-            "enabled": False,
-            "name": None,
-            "host": None,
-            "port": None,
-            "auth_key": None,
-        },
-
-        "ident": {
-            "short": {
-                "mode": None,
-                "interval": 15,
-            },
-            "long": {
-                "mode": None,       # none | cw | voice | both
-                "interval": 60,
-            },
-        },
-
-        "courtesy": {
-            "mode": "none",         # none | beep | morse_t | morse_k
-        },
-
-        "squelch": {
-            "method": None,         # gpiod | ctcss
-            "ctcss_freq": None,
-            "ctcss_tx": False,
-        },
-
-        "modules": [
-            "ModuleHelp",
-            "ModuleParrot",
-        ],
-    }
-
-
-# =========================================================
 # Model persistence
 # =========================================================
 
@@ -481,22 +414,12 @@ def index():
 @app.route("/start", methods=["GET", "POST"])
 def start():
     model = load_node_model()
-    resume_after_reboot = model.get("build", {}).get("resume_after_reboot")
-    if resume_after_reboot:
-        return redirect(resume_after_reboot)
-    
-    if "build" not in model:
-        model["build"] = {
-            "intent": "single_channel",
-        }
 
     if request.method == "POST":
-        build_intent = request.form.get("build_intent", "single_channel").strip()
+        build = model.setdefault("build", {})
+        build["intent"] = "single_channel"
+        build.pop("resume_after_reboot", None)
 
-        if build_intent not in ("single_channel", "multichannel"):
-            build_intent = "single_channel"
-
-        model["build"]["intent"] = build_intent
         save_node_model(model)
 
         return redirect(url_for("platform_page"))
@@ -509,47 +432,14 @@ def platform_page():
     model = load_node_model()
     error = None
 
+    model["platform"] = detect_platform()
+
     if request.method == "POST":
-        # Platform is normally detected, not user-selected.
-        save_node_model(model)
-        platform_id = (
-            model.get("platform", {}).get("id")
-        )
-        nanopi_verified = (
-            model.get("nanopi_prepare", {})
-            .get("verified", False)
-        )
-
-        if (
-            platform_id == "nanopi_neo"
-            and not nanopi_verified
-        ):
-            return redirect(
-                url_for("nanopi_prepare_page")
-            )
-
-        if platform_id == "raspberry_pi":
-            result = prepare_service_account(
-                require_gpio=True
-            )
-        elif platform_id == "linux_server":
-            result = prepare_service_account(
-                require_gpio=False
-            )
+        if not model["platform"].get("supported", False):
+            error = "This platform is not supported."
         else:
-            result = None
-
-        if result is not None and not result["ok"]:
-            error = (
-                result["stderr"]
-                or result["stdout"]
-                or (
-                    "Failed to prepare the SvxLink "
-                    "service account."
-                )
-            )
-        else:
-            return redirect(url_for("hardware_page"))
+            save_node_model(model)
+            return redirect(url_for("modem_page"))
 
     return render_template(
         "platform.html",
@@ -558,680 +448,143 @@ def platform_page():
     )
 
 
-@app.route(
-    "/nanopi-prepare",
-    methods=["GET", "POST"],
-)
-def nanopi_prepare_page():
+@app.route("/modem", methods=["GET", "POST"])
+def modem_page():
     model = load_node_model()
-    platform_id = (
-        model.get("platform", {}).get("id")
-    )
-
-    if platform_id != "nanopi_neo":
-        return redirect(url_for("platform_page"))
-
-    message = None
     error = None
-    status = build_nanopi_status()
+    profiles = []
 
-    if status["ready"]:
-        model.setdefault(
-            "nanopi_prepare",
-            {},
-        )
-        model["nanopi_prepare"][
-            "reboot_required"
-        ] = False
-        save_node_model(model)
+    try:
+        profiles = list_modem_profiles()
+    except (OSError, ValueError) as exc:
+        error = f"Unable to load modem profiles: {exc}"
 
-    if request.method == "POST":
-        action = request.form.get("action", "")
+    if request.method == "POST" and error is None:
+        profile_id = request.form.get(
+            "modem_profile_id", ""
+        ).strip()
 
-        if action == "configure":
-            result = configure_boot()
-            if result["ok"]:
-                model.setdefault("build", {})
-                model["build"][
-                    "resume_after_reboot"
-                ] = "/nanopi-prepare"
-                model.setdefault(
-                    "nanopi_prepare",
-                    {},
-                )
-                model["nanopi_prepare"][
-                    "configuration_requested"
-                ] = True
-                model["nanopi_prepare"][
-                    "reboot_required"
-                ] = True
-                model["nanopi_prepare"][
-                    "verified"
-                ] = False
-                save_node_model(model)
-                message = (
-                    result["stdout"]
-                    or (
-                        "NanoPi boot preparation "
-                        "completed. Reboot required."
-                    )
-                )
-            else:
-                error = (
-                    result["stderr"]
-                    or result["stdout"]
-                    or (
-                        "Failed to configure NanoPi "
-                        "boot overlays."
-                    )
-                )
-
-        elif action == "reboot":
-            model.setdefault("build", {})
-            model["build"][
-                "resume_after_reboot"
-            ] = "/nanopi-prepare"
-            model.setdefault(
-                "nanopi_prepare",
-                {},
-            )
-            model["nanopi_prepare"][
-                "reboot_required"
-            ] = True
-            model["nanopi_prepare"][
-                "verified"
-            ] = False
-            save_node_model(model)
-
-            result = schedule_reboot(8)
-            if result.returncode != 0:
-                error = (
-                    result.stderr
-                    or result.stdout
-                    or "Failed to schedule reboot."
-                )
-            else:
-                return redirect(
-                    url_for(
-                        "rebooting_page",
-                        return_to="nanopi",
-                    )
-                )
-
-        elif action == "continue":
-            status = build_nanopi_status()
-
-            if not status["ready"]:
-                error = (
-                    "NanoPi preparation is not yet "
-                    "complete. Confirm the overlays, "
-                    "reboot, and refresh the checks."
-                )
-            else:
-                account_result = (
-                    prepare_service_account(
-                        require_gpio=True
-                    )
-                )
-
-                if not account_result["ok"]:
-                    error = (
-                        account_result["stderr"]
-                        or account_result["stdout"]
-                        or (
-                            "Failed to prepare the "
-                            "SvxLink service account."
-                        )
-                    )
-                else:
-                    model.setdefault(
-                        "nanopi_prepare",
-                        {},
-                    )
-                    model["nanopi_prepare"][
-                        "reboot_required"
-                    ] = False
-                    model["nanopi_prepare"][
-                        "verified"
-                    ] = True
-
-                    if "build" in model:
-                        model["build"].pop(
-                            "resume_after_reboot",
-                            None,
-                        )
-
-                    save_node_model(model)
-
-                    return redirect(
-                        url_for("hardware_page")
-                    )
-
-        else:
-            error = "Unknown action."
-
-        status = build_nanopi_status()
-
-    return render_template(
-        "nanopi_prepare.html",
-        model=model,
-        status=status,
-        message=message,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/hardware", methods=["GET", "POST"])
-def hardware_page():
-    model = load_node_model()
-
-    build_intent = (
-        model.get("build", {})
-        .get("intent", "single_channel")
-    )
-
-    all_profiles = list_hardware_profiles()
-
-    if build_intent == "multichannel":
-        profiles = [
-            profile for profile in all_profiles
-            if profile.get("type") in ("port_based", "multi_interface")
-        ]
-    else:
-        profiles = [
-            profile for profile in all_profiles
-            if profile.get("type") == "generic"
-        ]
-
-    if request.method == "POST":
-        hardware_profile_id = request.form.get("hardware_profile_id", "").strip()
-
-        allowed_profile_ids = {
-            profile["profile_id"]
+        available_profiles = {
+            profile["profile_id"]: profile
             for profile in profiles
         }
 
-        if hardware_profile_id not in allowed_profile_ids:
-            return render_template(
-                "hardware.html",
-                model=model,
-                profiles=profiles,
-                build_intent=build_intent,
-                error="Please select a valid hardware profile for this build type.",
-            )
+        if profile_id not in available_profiles:
+            error = "Please select a valid MMDVM modem."
 
-        model["hardware_profile_id"] = hardware_profile_id
+        else:
+            profile = available_profiles[profile_id]
+            modem = model.setdefault("modem", {})
 
-        profile = load_hardware_profile(hardware_profile_id)
+            previous_profile = modem.get("profile_id")
 
-        model["hardware"] = {
-            "profile_id": hardware_profile_id,
-            "profile_name": profile.get("name"),
-            "type": profile.get("type"),
-            "family": profile.get("family"),
-            "ports": profile.get("ports", 1),
-        }
+            modem["profile_id"] = profile_id
+            modem["protocol"] = "uart"
 
-        model["hardware_preparation"] = {
-            "required": bool(profile.get("preparation", {}).get("required")),
-            "requires_reboot": bool(profile.get("preparation", {}).get("requires_reboot")),
-            "service": profile.get("preparation", {}).get("service"),
-            "status": "pending" if profile.get("preparation", {}).get("required") else "not_required",
-            "resume_after_reboot": profile.get("preparation", {}).get("resume_after_reboot"),
-        }
-        if hardware_profile_id == "generic_single":
-            model.setdefault("audio", {})
+            if previous_profile != profile_id:
+                modem["serial_device"] = (
+                    profile["serial"].get("device")
+                )
+                modem["baudrate"] = (
+                    profile["serial"].get("baudrate")
+                )
 
-            current_audio_dev = (
-            model["audio"].get("audio_dev", "").strip()
-        )
+            mmdvm = model.setdefault("mmdvm", {})
+            mmdvm["duplex"] = True
 
-            # Upgrade the old numeric default while preserving any
-            # explicit custom or previously discovered device.
-            if current_audio_dev in ("", "alsa:plughw:0"):
-                detected_audio_dev = discover_default_audio_dev()
+            capabilities = profile["capabilities"]
 
-                if detected_audio_dev:
-                    model["audio"]["audio_dev"] = detected_audio_dev
+            for mode in ("fm", "dmr"):
+                mode_config = mmdvm.setdefault(mode, {})
 
-        save_node_model(model)
+                if not capabilities[mode]:
+                    mode_config["enabled"] = False
 
-        if profile.get("preparation", {}).get("required"):
-            return redirect(url_for("hardware_prepare_page"))
+            if not (
+                mmdvm["fm"].get("enabled")
+                or mmdvm["dmr"].get("enabled")
+            ):
+                for mode in ("fm", "dmr"):
+                    mmdvm[mode]["enabled"] = capabilities[mode]
 
-        return redirect(url_for("hardware_ports_page"))
+            save_node_model(model)
+
+            return redirect(url_for("modem_serial_page"))
 
     return render_template(
-        "hardware.html",
+        "modem.html",
         model=model,
         profiles=profiles,
-        build_intent=build_intent,
-        error=None,
-    )
-
-
-@app.route("/hardware-prepare")
-def hardware_prepare_page():
-    model = load_node_model()
-
-    hardware_profile_id = model.get("hardware_profile_id")
-
-    if not hardware_profile_id:
-        return redirect(url_for("hardware_page"))
-
-    try:
-        profile = load_hardware_profile(hardware_profile_id)
-    except FileNotFoundError:
-        return redirect(url_for("hardware_page"))
-
-    dual_usb_status = None
-
-    if hardware_profile_id == "dual_usb":
-        dual_usb_status = (
-            inspect_dual_usb_hardware()
-        )
-
-    return render_template(
-        "hardware_prepare.html",
-        model=model,
-        profile=profile,
-        dual_usb_status=dual_usb_status,
-    )
-
-
-@app.route("/hardware-prepare/reviewed", methods=["POST"])
-def hardware_prepare_reviewed_page():
-    model = load_node_model()
-
-    hardware_profile_id = model.get("hardware_profile_id")
-
-    if not hardware_profile_id:
-        return redirect(url_for("hardware_page"))
-
-    try:
-        profile = load_hardware_profile(hardware_profile_id)
-    except FileNotFoundError:
-        return redirect(url_for("hardware_page"))
-
-    dual_usb_status = None
-
-    if hardware_profile_id == "dual_usb":
-        dual_usb_status = (
-            inspect_dual_usb_hardware()
-        )
-
-        if not dual_usb_status["ready"]:
-            return render_template(
-                "hardware_prepare.html",
-                model=model,
-                profile=profile,
-                dual_usb_status=dual_usb_status,
-                error=" ".join(
-                    dual_usb_status["errors"]
-                ),
-            )
-
-    requires_physical_confirmation = (
-        profile.get("family") == "ics"
-        or profile.get("type") == "port_based"
-    )
-
-    if requires_physical_confirmation:
-        confirmed = request.form.get("confirm_hardware") == "yes"
-
-        if not confirmed:
-            return render_template(
-                "hardware_prepare.html",
-                model=model,
-                profile=profile,
-                error="Please confirm that the selected ICS board is physically installed.",
-            )
-
-    if "hardware_preparation" not in model:
-        model["hardware_preparation"] = {}
-
-    model["hardware_preparation"]["status"] = "reviewed"
-    model["hardware_preparation"]["physical_profile_confirmed"] = (
-        requires_physical_confirmation
-    )
-
-    if dual_usb_status is not None:
-        model["hardware_preparation"]["dual_usb"] = (
-            dual_usb_status
-        )
-
-    save_node_model(model)
-
-    if profile.get("family") == "ics":
-        return redirect(url_for("ics_prepare_page"))
-
-    return redirect(url_for("hardware_ports_page"))
-
-
-@app.route("/hardware-ports", methods=["GET", "POST"])
-def hardware_ports_page():
-    model = load_node_model()
-
-    hardware_profile_id = model.get("hardware_profile_id")
-
-    if not hardware_profile_id:
-        return redirect(url_for("hardware_page"))
-
-    try:
-        profile = load_hardware_profile(hardware_profile_id)
-    except FileNotFoundError:
-        return redirect(url_for("hardware_page"))
-    if profile.get("family") == "ics":
-        ics_prepare = model.get("ics_prepare", {})
-        if not ics_prepare.get("verified"):
-            return redirect(url_for("ics_prepare_page"))
-    port_count = int(profile.get("ports", 1))
-    available_ports = [str(port) for port in range(1, port_count + 1)]
-
-    if request.method == "POST":
-        selected_ports = request.form.getlist("enabled_ports")
-
-        enabled_ports = []
-        for port in selected_ports:
-            try:
-                port_number = int(port)
-            except ValueError:
-                continue
-
-            if str(port_number) in available_ports:
-                enabled_ports.append(str(port_number))
-
-        enabled_ports = sorted(set(enabled_ports), key=int)
-
-        if not enabled_ports:
-            return render_template(
-                "hardware_ports.html",
-                model=model,
-                profile=profile,
-                available_ports=available_ports,
-                enabled_ports=model.get("ports", {}).get("enabled", available_ports),
-                error="Select at least one port.",
-                version_info=get_version_info(),
-            )
-
-        model["ports"] = {
-            "available": available_ports,
-            "enabled": enabled_ports,
-        }
-
-        if profile.get("family") == "ics":
-            try:
-                model = update_model_gpiod_discovery(model)
-            except Exception as exc:
-                return render_template(
-                    "hardware_ports.html",
-                    model=model,
-                    profile=profile,
-                    available_ports=available_ports,
-                    enabled_ports=enabled_ports,
-                    error=f"GPIOD discovery failed after port selection: {exc}",
-                    version_info=get_version_info(),
-                )
-
-        save_node_model(model)
-
-#        if len(enabled_ports) > 1:
-#            return redirect(url_for("port_roles_page"))
-
-        return redirect(url_for("hardware_review_page"))
-
-    enabled_ports = (
-        model.get("ports", {})
-        .get("enabled", available_ports)
-    )
-
-    return render_template(
-        "hardware_ports.html",
-        model=model,
-        profile=profile,
-        available_ports=available_ports,
-        enabled_ports=enabled_ports,
-        error=None,
-    )
-
-
-@app.route("/hardware-review", methods=["GET", "POST"])
-def hardware_review_page():
-    model = load_node_model()
-
-    hardware_profile_id = model.get("hardware_profile_id")
-
-    if not hardware_profile_id:
-        return redirect(url_for("hardware_page"))
-
-    try:
-        profile = load_hardware_profile(hardware_profile_id)
-    except FileNotFoundError:
-        return redirect(url_for("hardware_page"))
-
-    ports = model.get("ports", {})
-    available_ports = ports.get("available", [])
-    enabled_ports = ports.get("enabled", [])
-    if not available_ports or not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if request.method == "POST":
-        return redirect(url_for("environment_page"))
-
-    return render_template(
-        "hardware_review.html",
-        model=model,
-        profile=profile,
-        available_ports=available_ports,
-        enabled_ports=enabled_ports,
-        error=None,
-        version_info=get_version_info
-    )
-
-
-@app.route("/ics_prepare", methods=["GET", "POST"])
-def ics_prepare_page():
-    model = load_node_model()
-    message = None
-    error = None
-    try:
-        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as stream:
-            current_boot_id = stream.read().strip()
-    except OSError:
-        current_boot_id = None
-
-    selected_profile = (
-        model.get("hardware_profile_id")
-        or model.get("hardware", {}).get("profile")
-        or "ics_4x"
-    )
-
-    if request.method == "POST":
-        action = request.form.get("action", "")
-        selected_profile = request.form.get("profile", selected_profile)
-
-        model["hardware_profile_id"] = selected_profile
-        save_node_model(model)
-
-        if action == "enable_i2c":
-            result = enable_i2c()
-
-            if result["ok"]:
-                model.setdefault("build", {})
-                model["build"]["resume_after_reboot"] = "/ics_prepare"
-
-                model.setdefault("ics_prepare", {})
-                model["ics_prepare"]["i2c_enable_requested"] = True
-                model["ics_prepare"]["reboot_required"] = False
-
-                save_node_model(model)
-
-                message = (
-                    result["stdout"]
-                    or "I²C enable request completed. Reboot required before continuing."
-                )
-            else:
-                error = result["stderr"] or result["stdout"] or "Failed to enable I²C."
-        elif action == "set_overlay":
-            result = set_overlay(selected_profile)
-
-            if result["ok"]:
-                audio_result = configure_audio_boot(selected_profile)
-
-                model.setdefault("build", {})
-                model["build"]["resume_after_reboot"] = "/ics_prepare"
-
-                model.setdefault("ics_prepare", {})
-                model["ics_prepare"]["overlay_applied"] = selected_profile
-                model["ics_prepare"]["overlay_install_boot_id"] = current_boot_id
-                model["ics_prepare"]["reboot_required"] = True
-                model["ics_prepare"]["verified"] = False
-                model["ics_prepare"]["audio_boot_configured"] = audio_result["ok"]
-                save_node_model(model)
-
-                if audio_result["ok"]:
-                    message = (
-                        result["stdout"]
-                        or f"Overlay set for {selected_profile}. Reboot required before continuing."
-                    )
-                    if audio_result["stdout"]:
-                        message += "\n" + audio_result["stdout"]
-                else:
-                    error = (
-                        audio_result["stderr"]
-                        or audio_result["stdout"]
-                        or "Failed to configure ICS audio boot overlays."
-                    )
-            else:
-                error = (
-                    result["stderr"]
-                    or result["stdout"]
-                    or "Failed to set ICS overlay."
-                )
-        elif action == "reboot":
-            model.setdefault("build", {})
-            model["build"]["resume_after_reboot"] = "/ics_prepare"
-        
-            model.setdefault("ics_prepare", {})
-            model["ics_prepare"]["reboot_required"] = True
-        
-            save_node_model(model)
-        
-            result = schedule_reboot(8)
-        
-            if result.returncode != 0:
-                error = result.stderr or result.stdout or "Failed to schedule reboot."
-            else:
-                return redirect(url_for("rebooting_page"))
-        else:
-            error = "Unknown action."
-
-    preparation = model.get("ics_prepare", {})
-    overlay_reboot_pending = (
-        "overlay_install_boot_id" in preparation
-        and (
-            not current_boot_id
-            or current_boot_id == preparation["overlay_install_boot_id"]
-        )
-    )
-    status = build_ics_status(selected_profile)
-    model.setdefault("ics_prepare", {})
-    model["ics_prepare"]["verified"] = False
-
-    if (
-        not overlay_reboot_pending
-        and preparation.get("audio_boot_configured", False)
-        and status.get("selected_overlay_exists")
-        and status.get("current_overlay") == selected_profile
-        and status.get("i2c")
-        and status["i2c"].get("ok")
-        and status.get("gpio_names")
-        and status["gpio_names"].get("ok")
-    ):
-
-        try:
-            model = update_model_gpiod_discovery(model)
-
-            missing_lines = (
-                model.get("gpiod", {})
-                .get("missing_lines", [])
-            )
-
-            if missing_lines:
-                error = (
-                    "GPIOD discovery completed, but these required lines "
-                    "were not found: "
-                    + ", ".join(missing_lines)
-                )
-            else:
-                audio_runtime_result = configure_audio_runtime(selected_profile)
-
-                if not audio_runtime_result["ok"]:
-                    error = (
-                        audio_runtime_result["stderr"]
-                        or audio_runtime_result["stdout"]
-                        or "Failed to configure ICS audio runtime."
-                    )
-                elif selected_profile in ("ics_4x", "ics_8x"):
-                    message = (
-                        message
-                        or "ICS GPIO lines discovered and PCM1803 service enabled."
-                    )
-                else:
-                    message = (
-                        message
-                        or "ICS GPIO lines discovered and Fe-Pi line input configured."
-                    )
-
-        except Exception as exc:
-            error = f"GPIOD discovery failed: {exc}"
-
-        if not error:
-            model["ics_prepare"]["verified"] = True
-            model["ics_prepare"]["reboot_required"] = False
-
-            if "build" in model:
-                model["build"].pop("resume_after_reboot", None)
-
-    save_node_model(model)
-    return render_template(
-        "ics_prepare.html",
-        model=model,
-        profiles=get_ics_profiles(),
-        selected_profile=selected_profile,
-        status=status,
-        message=message,
         error=error,
-        version_info=get_version_info(),
     )
 
 
-@app.route("/rebooting")
-def rebooting_page():
-    return_to = request.args.get(
-        "return_to",
-        "ics",
-    )
+@app.route("/modem-serial", methods=["GET", "POST"])
+def modem_serial_page():
+    model = load_node_model()
+    modem = model.setdefault("modem", {})
+    error = None
 
-    if return_to == "nanopi":
-        device_name = "NanoPi Neo"
-        preparation_name = "NanoPi Preparation"
-        preparation_endpoint = (
-            "nanopi_prepare_page"
-        )
-    else:
-        device_name = "Raspberry Pi"
-        preparation_name = "ICS Preparation"
-        preparation_endpoint = "ics_prepare_page"
+    profile_id = modem.get("profile_id")
+
+    if not profile_id:
+        return redirect(url_for("modem_page"))
+
+    try:
+        profile = load_modem_profile(profile_id)
+    except (OSError, ValueError):
+        return redirect(url_for("modem_page"))
+
+    serial_device = modem.get("serial_device") or ""
+    baudrate = modem.get("baudrate") or ""
+
+    if request.method == "POST":
+        serial_device = request.form.get(
+            "serial_device", ""
+        ).strip()
+
+        baudrate = request.form.get(
+            "baudrate", ""
+        ).strip()
+
+        if (
+            not serial_device.startswith("/dev/")
+            or serial_device == "/dev/"
+            or any(
+                char.isspace() or not char.isprintable()
+                for char in serial_device
+            )
+            or ".." in serial_device.split("/")
+        ):
+            error = "Please enter a valid serial device path."
+
+        else:
+            try:
+                baudrate = int(baudrate)
+
+                if not 1 <= baudrate <= 4000000:
+                    raise ValueError
+
+            except (ValueError, TypeError):
+                error = "Please enter a valid serial baud rate."
+
+        if error is None:
+            modem["protocol"] = "uart"
+            modem["serial_device"] = serial_device
+            modem["baudrate"] = baudrate
+
+            save_node_model(model)
+
+            return redirect(url_for("environment_page"))
 
     return render_template(
-        "rebooting.html",
-        device_name=device_name,
-        preparation_name=preparation_name,
-        preparation_endpoint=preparation_endpoint,
-        version_info=get_version_info(),
-    )      
+        "modem_serial.html",
+        model=model,
+        profile=profile,
+        serial_device=serial_device,
+        baudrate=baudrate,
+        error=error,
+    )
 
 
 @app.route("/environment", methods=["GET", "POST"])
@@ -1330,7 +683,7 @@ def timezone_page():
         timezones=timezones,
         error=error,
     )
-    
+
 
 def is_multiport_build(model):
     enabled_ports = model.get("ports", {}).get("enabled", [])
@@ -1349,2530 +702,346 @@ def is_multiport_build(model):
 
 
 def next_after_timezone(model):
-    if is_multiport_build(model):
-        return url_for("port_roles_page")
-
     return url_for("node_page")
 
 
 def next_after_reflector(model):
+    if model.get("mmdvm", {}).get("dmr", {}).get("enabled", False):
+        return url_for("mmdvm_dmr_page")
+
     return url_for("node_info_page")
 
-
-def redirect_after_port_configuration(
-    default_endpoint,
-):
-    """
-    Return a completed port-configuration form to its caller.
-
-    Topology repair takes priority over ordinary wizard progression.
-    Existing reconfiguration behaviour remains unchanged otherwise.
-    """
-
-    if request.form.get("return_to") == "topology":
-        route_arguments = {}
-
-        if request.form.get("reconfigure") == "1":
-            route_arguments["reconfigure"] = "1"
-
-        return redirect(
-            url_for(
-                "topology_page",
-                **route_arguments,
-            )
-        )
-
-    if request.form.get("reconfigure") == "1":
-        return redirect(url_for("build_page"))
-
-    return redirect(url_for(default_endpoint))
-
-
-def initialise_port_nodes(model, profile):
-    ports = model.get("ports", {})
-    enabled_ports = ports.get("enabled", [])
-    port_roles = model.get("port_roles", {})
-    port_map = profile.get("port_map", {})
-
-    dual_usb_preparation = (
-        model.get("hardware_preparation", {})
-        .get("dual_usb", {})
-    )
-
-    discovered_usb_ports = {}
-
-    if dual_usb_preparation.get("ready"):
-        discovered_usb_ports = {
-            str(port.get("port")): port
-            for port in dual_usb_preparation.get("ports", [])
-            if (
-                isinstance(port, dict)
-                and port.get("port") is not None
-                and port.get("audio_dev")
-            )
-        }
-
-    existing_nodes = model.get("nodes", {})
-    nodes = {}
-
-    for port in enabled_ports:
-        port_id = str(port)
-
-        role_entry = port_roles.get(port_id, {})
-
-        if isinstance(role_entry, dict):
-            role = role_entry.get("role", "simplex")
-        else:
-            role = role_entry or "simplex"
-
-        if role not in ("simplex", "repeater"):
-            role = "simplex"
-
-        mapping = dict(
-            port_map.get(port_id, {})
-        )
-        discovered_usb = discovered_usb_ports.get(
-            port_id
-        )
-
-        if discovered_usb:
-            audio_dev = discovered_usb["audio_dev"]
-
-            mapping["rx_audio"] = audio_dev
-            mapping["tx_audio"] = audio_dev
-            mapping["hidraw_device"] = (
-                discovered_usb.get("hidraw_device")
-                or mapping.get("hidraw_device")
-            )
-
-        node = existing_nodes.get(port_id, {}).copy()
-
-        node.setdefault("port", port)
-        node["role"] = role
-        node.setdefault("enabled", True)
-        node.setdefault("name", f"Port {port} {role.title()}")
-        node.setdefault("callsign", None)
-        node.setdefault(
-            "language",
-            model.get("language", {}).get("default", "en_GB")
-        )
-        node.setdefault("configured", False)
-        node.setdefault("tx_delay", 500)
-        node.setdefault("ctcss_to_tg", {})
-        node["ctcss_to_tg"].setdefault(
-            "enabled",
-            False,
-        )
-        node["ctcss_to_tg"].setdefault(
-            "delay_ms",
-            0,
-        )
-        node["ctcss_to_tg"].setdefault(
-            "mappings",
-            [],
-        )
-        node.setdefault("audio", {})
-
-        if profile.get("profile_id") in ("ics_1x", "ics_2x"):
-            for audio_key in ("rx_audio", "tx_audio"):
-                if not node["audio"].get(audio_key):
-                    node["audio"][audio_key] = mapping.get(audio_key)
-
-        if discovered_usb:
-            node["audio"]["rx_audio"] = mapping.get(
-                "rx_audio"
-            )
-            node["audio"]["tx_audio"] = mapping.get(
-                "tx_audio"
-            )
-        else:
-            node["audio"].setdefault(
-                "rx_audio",
-                mapping.get("rx_audio"),
-            )
-            node["audio"].setdefault(
-                "tx_audio",
-                mapping.get("tx_audio"),
-            )
-
-        node.setdefault("gpio", {})
-        node["gpio"].setdefault("ptt", mapping.get("ptt"))
-        node["gpio"].setdefault("cos", mapping.get("cos"))
-        node["gpio"].setdefault("enable", mapping.get("enable"))
-        node["gpio"].setdefault("control", mapping.get("control"))
-        node.setdefault("hidraw", {})
-
-        try:
-            hidraw_index = int(port_id) - 1
-        except ValueError:
-            hidraw_index = 0
-        
-        if discovered_usb:
-            node["hidraw"]["device"] = mapping.get(
-                "hidraw_device",
-                f"/dev/hidraw{hidraw_index}",
-            )
-        else:
-            node["hidraw"].setdefault(
-                "device",
-                mapping.get(
-                    "hidraw_device",
-                    f"/dev/hidraw{hidraw_index}",
-                ),
-            )
-        
-        node["hidraw"].setdefault(
-            "sql_pin",
-            mapping.get("hidraw_sql_pin", "VOL_DN")
-        )
-        
-        node["hidraw"].setdefault(
-            "ptt_pin",
-            mapping.get("hidraw_ptt_pin", "GPIO3")
-        )
-        
-        node["hidraw"].setdefault("sql_invert", False)
-        node["hidraw"].setdefault("ptt_invert", False)
-        nodes[port_id] = node
-
-    return nodes
-
-
-@app.route("/port-roles", methods=["GET", "POST"])
-def port_roles_page():
-    model = load_node_model()
-
-    ports = model.get("ports", {})
-    enabled_ports = ports.get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("node_page"))
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    existing_roles = model.get("port_roles", {})
-
-    if request.method == "POST":
-        port_roles = {}
-
-        for port in enabled_ports:
-            role = request.form.get(f"port_{port}_role", "").strip()
-
-            if role not in ("simplex", "repeater"):
-                return render_template(
-                    "port_roles.html",
-                    model=model,
-                    enabled_ports=enabled_ports,
-                    port_roles=existing_roles,
-                    error=f"Please select a valid role for Port {port}.",
-                    version_info=get_version_info(),
-                )
-
-            port_roles[str(port)] = {
-                "role": role,
-            }
-
-        model["port_roles"] = port_roles
-
-        nodes = model.get("nodes", {})
-
-        for port in enabled_ports:
-            port_id = str(port)
-            node = nodes.get(port_id, {})
-
-            node["role"] = port_roles[port_id]["role"]
-            nodes[port_id] = node
-
-        model["nodes"] = nodes
-        save_node_model(model)
-
-        return redirect_after_port_configuration(
-            "port_config_page"
-        )
-
-    return render_template(
-        "port_roles.html",
-        model=model,
-        enabled_ports=enabled_ports,
-        port_roles=existing_roles,
-        error=None,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-config", methods=["GET", "POST"])
-def port_config_page():
-    model = load_node_model()
-
-    hardware_profile_id = model.get("hardware_profile_id")
-    ports = model.get("ports", {})
-    enabled_ports = ports.get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("node_page"))
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not model.get("port_roles"):
-        return redirect(url_for("port_roles_page"))
-
-    try:
-        profile = load_hardware_profile(hardware_profile_id)
-    except FileNotFoundError:
-        return redirect(url_for("hardware_page"))
-    profile.setdefault("port_map", {})
-
-    if request.method == "POST":
-        first_port = str(enabled_ports[0])
-
-        model["nodes"] = initialise_port_nodes(model, profile)
-
-        model.setdefault("build", {})
-        model["build"]["multi_node"] = True
-        model["build"]["active_port"] = first_port
-
-        save_node_model(model)
-
-        return redirect(
-            url_for(
-                "port_config_page",
-                reconfigure=(
-                    "1"
-                    if request.form.get("reconfigure") == "1"
-                    else None
-                ),
-            )
-        )
-
-    nodes = model.get("nodes", {})
-
-    nodes_need_initialising = any(
-        str(port) not in nodes
-        or not nodes.get(str(port), {}).get("role")
-        or "audio" not in nodes.get(str(port), {})
-        or "gpio" not in nodes.get(str(port), {})
-        for port in enabled_ports
-    )
-
-    if nodes_need_initialising:
-        model["nodes"] = initialise_port_nodes(model, profile)
-        save_node_model(model)
-        nodes = model.get("nodes", {})
-
-    all_ports_configured = bool(enabled_ports) and all(
-        nodes.get(str(port), {}).get("node_details_configured")
-        for port in enabled_ports
-    )
-
-    return render_template(
-        "port_config.html",
-        model=model,
-        profile=profile,
-        enabled_ports=enabled_ports,
-        port_roles=model.get("port_roles", {}),
-        nodes=nodes,
-        all_ports_configured=all_ports_configured,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-node/<port_id>", methods=["GET", "POST"])
-def port_node_page(port_id):
-    model = load_node_model()
-
-    nodes = model.get("nodes", {})
-    node = nodes.get(port_id)
-
-    if not node:
-        return redirect(url_for("port_config_page"))
-
-    node.setdefault("audio", {})
-    node["audio"].setdefault("rx_audio", f"rx{port_id}")
-    node["audio"].setdefault("tx_audio", f"tx{port_id}")
-    node["audio"].setdefault("deemphasis", False)
-    node["audio"].setdefault("preemphasis", False)
-    node.setdefault("tx_delay", 500)
-    node.setdefault("gpio", {})
-    node["gpio"].setdefault("ptt", f"TX_{port_id}")
-    node["gpio"].setdefault("cos", f"RX_{port_id}")
-    node["gpio"].setdefault("enable", f"EN_{port_id}")
-    node["gpio"].setdefault("control", f"CT_{port_id}")
-
-    role_entry = model.get("port_roles", {}).get(port_id, {})
-
-    if isinstance(role_entry, dict):
-        role = role_entry.get("role", "simplex")
-    else:
-        role = role_entry or "simplex"
-
-    node["role"] = node.get("role") or role
-
-    nodes[port_id] = node
-    model["nodes"] = nodes
-    save_node_model(model)
-    
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    if port_id not in enabled_ports:
-        return redirect(url_for("port_config_page"))
-
-    error = None
-
-    if request.method == "POST":
-        callsign = request.form.get(
-            "callsign",
-            "",
-        ).strip().upper()
-
-        name = request.form.get(
-            "name",
-            "",
-        ).strip()
-
-        name = name.capitalize() if name else ""
-
-        tx_delay, tx_delay_errors = parse_tx_delay(
-            request.form.get("tx_delay"),
-            f"Port {port_id} TX delay",
-        )
-
-        if not callsign:
-            error = (
-                "Please enter a callsign for this port."
-            )
-        elif tx_delay_errors:
-            error = " ".join(tx_delay_errors)
-        else:
-            node["callsign"] = callsign
-            node["tx_delay"] = tx_delay
-            node["name"] = name or node.get("name") or f"Port {port_id} {node.get('role', '').title()}"
-            node["audio"]["deemphasis"] = (
-                request.form.get("deemphasis") == "1"
-            )
-            node["audio"]["preemphasis"] = (
-                request.form.get("preemphasis") == "1"
-            )
-            node["node_details_configured"] = True
-            node["configured"] = True
-
-            nodes[port_id] = node
-            model["nodes"] = nodes
-
-            model.setdefault("build", {})
-            model["build"]["active_port"] = port_id
-
-            save_node_model(model)
-
-            return redirect_after_port_configuration(
-                "port_config_page"
-            )
-
-    return render_template(
-        "port_node.html",
-        model=model,
-        port_id=port_id,
-        node=node,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-profile-review", methods=["GET", "POST"])
-def port_profile_review_page():
-    model = load_node_model()
-
-    hardware = model.get("hardware", {})
-    hardware_profile_id = model.get("hardware_profile_id")
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("interface_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    all_ports_configured = bool(enabled_ports) and all(
-        nodes.get(str(port), {}).get("node_details_configured")
-        for port in enabled_ports
-    )
-
-    if not all_ports_configured:
-        return redirect(url_for("port_config_page"))
-
-    try:
-        profile = load_hardware_profile(hardware_profile_id)
-    except FileNotFoundError:
-        return redirect(url_for("hardware_page"))
-
-    if request.method == "POST":
-        model.setdefault("build", {})
-        model["build"]["profile_interface_confirmed"] = True
-
-        save_node_model(model)
-
-        return redirect_after_port_configuration(
-            "port_squelch_page"
-        )
-
-    return render_template(
-        "port_profile_review.html",
-        model=model,
-        profile=profile,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-squelch", methods=["GET"])
-def port_squelch_page():
-    model = load_node_model()
-
-    hardware = model.get("hardware", {})
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("squelch_page"))
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    all_ports_configured = bool(enabled_ports) and all(
-        nodes.get(str(port), {}).get("squelch_configured")
-        for port in enabled_ports
-    )
-
-    return render_template(
-        "port_squelch.html",
-        model=model,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        all_ports_configured=all_ports_configured,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-squelch-complete", methods=["GET"])
-def port_squelch_complete_page():
-    model = load_node_model()
-
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-    reconfigure = request.args.get("reconfigure") == "1"
-
-    if not is_multiport_build(model):
-        return redirect(url_for("squelch_page"))
-
-    all_ports_configured = bool(enabled_ports) and all(
-        nodes.get(str(port), {}).get("squelch_configured")
-        for port in enabled_ports
-    )
-
-    if not all_ports_configured:
-        return redirect(
-            url_for(
-                "port_squelch_page",
-                reconfigure="1" if reconfigure else None,
-            )
-        )
-
-    model.setdefault("build", {})
-    model["build"]["port_squelch_configured"] = True
-    save_node_model(model)
-
-    if reconfigure:
-        return redirect(url_for("build_page"))
-
-    return redirect(url_for("port_modules_page"))
-
-
-@app.route("/port-squelch/<port_id>", methods=["GET", "POST"])
-def port_squelch_detail_page(port_id):
-    model = load_node_model()
-    hardware = model.get("hardware", {})
-    nodes = model.get("nodes", {})
-    node = nodes.get(port_id)
-
-    if not is_multiport_build(model):
-        return redirect(
-            url_for("squelch_page")
-        )
-
-    if not node:
-        return redirect(
-            url_for("port_squelch_page")
-        )
-
-    enabled_ports = [
-        str(port)
-        for port in model.get(
-            "ports",
-            {},
-        ).get(
-            "enabled",
-            [],
-        )
-    ]
-
-    if port_id not in enabled_ports:
-        return redirect(
-            url_for("port_squelch_page")
-        )
-
-    error = None
-
-    if hardware.get("family") == "ics":
-        allowed_methods = {
-            "gpiod",
-            "ctcss",
-        }
-    else:
-        allowed_methods = {
-            "hidraw",
-            "gpiod",
-            "serial",
-            "ctcss",
-        }
-
-    if request.method == "POST":
-        valid_ctcss_values = {
-            value
-            for value, _label in CTCSS_FREQUENCIES
-        }
-
-        squelch, squelch_errors = (
-            parse_squelch_form(
-                request.form,
-                allowed_methods,
-                valid_ctcss_values,
-                f"Port {port_id} squelch",
-            )
-        )
-
-        if hardware.get("family") == "ics":
-            ptt_source = "gpiod"
-        elif squelch.get("method") == "ctcss":
-            ptt_source = str(
-                request.form.get("ptt_source")
-                or ""
-            ).strip().lower()
-
-            if ptt_source not in {
-                "hidraw",
-                "gpiod",
-                "serial",
-            }:
-                squelch_errors.append(
-                    f"Port {port_id} requires a valid "
-                    "PTT source when CTCSS is used for "
-                    "squelch."
-                )
-        else:
-            ptt_source = squelch.get("method")
-
-        if squelch_errors:
-            error = " ".join(squelch_errors)
-
-        else:
-            node.setdefault("gpio", {})
-            node.setdefault("hidraw", {})
-            node.setdefault("serial", {})
-            node.setdefault("interface", {})
-            node["interface"]["ptt_source"] = (
-                ptt_source
-            )
-            node["gpio"]["cos_invert"] = (
-                request.form.get(
-                    "sql_gpio_invert"
-                ) == "yes"
-            )
-
-            node["gpio"]["ptt_invert"] = (
-                request.form.get(
-                    "ptt_gpio_invert"
-                ) == "yes"
-            )
-
-            node["hidraw"]["sql_invert"] = (
-                request.form.get(
-                    "hidraw_sql_invert"
-                ) == "yes"
-            )
-
-            node["hidraw"]["ptt_invert"] = (
-                request.form.get(
-                    "hidraw_ptt_invert"
-                ) == "yes"
-            )
-
-            node["serial"]["sql_invert"] = (
-                request.form.get(
-                    "serial_sql_invert"
-                ) == "yes"
-            )
-
-            node["squelch"] = squelch
-            node["squelch_configured"] = True
-
-            nodes[port_id] = node
-            model["nodes"] = nodes
-
-            model.setdefault("build", {})
-            model["build"]["active_port"] = (
-                port_id
-            )
-
-            save_node_model(model)
-
-            if (
-                request.form.get("reconfigure") == "1"
-                and request.form.get("return_to") != "topology"
-            ):
-                return redirect(
-                    url_for(
-                        "port_squelch_page",
-                        reconfigure="1",
-                    )
-                )
-
-            return (
-                redirect_after_port_configuration(
-                    "port_squelch_page"
-                )
-            )
-
-    return render_template(
-        "port_squelch_detail.html",
-        model=model,
-        hardware=hardware,
-        port_id=port_id,
-        node=node,
-        squelch=node.get("squelch", {}),
-        ctcss_frequencies=CTCSS_FREQUENCIES,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-modules", methods=["GET", "POST"])
-def port_modules_page():
-    model = load_node_model()
-
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("modules_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    enabled_port_ids = [str(port) for port in enabled_ports]
-    modules_multi = model.get("modules_multi", {})
-
-    if request.method == "POST":
-        echolink_port = request.form.get("echolink_port", "none").strip()
-
-        if echolink_port == "none":
-            echolink_port = None
-        elif echolink_port not in enabled_port_ids:
-            echolink_port = None
-
-        metar_ports = request.form.getlist("metar_ports")
-        metar_ports = [
-            port_id
-            for port_id in metar_ports
-            if port_id in enabled_port_ids
-        ]
-
-        for port_id in enabled_port_ids:
-            node = nodes.get(port_id, {})
-            node["modules"] = {
-                "echolink": port_id == echolink_port,
-                "metar": port_id in metar_ports,
-            }
-            nodes[port_id] = node
-
-        model["nodes"] = nodes
-        model["modules_multi"] = {
-            "echolink_port": echolink_port,
-            "metar_ports": metar_ports,
-        }
-        model.setdefault("echolink", {})
-        model["echolink"]["enabled"] = echolink_port is not None
-
-        model.setdefault("metar", {})
-        model["metar"]["enabled"] = bool(metar_ports)
-
-        model.setdefault("build", {})
-        model["build"]["port_modules_configured"] = True
-
-        model.setdefault("modules", {})
-        global_enabled = set(model["modules"].get("enabled", []))
-
-        if echolink_port:
-            global_enabled.add("ModuleEchoLink")
-        else:
-            global_enabled.discard("ModuleEchoLink")
-
-        if metar_ports:
-            global_enabled.add("ModuleMetarInfo")
-        else:
-            global_enabled.discard("ModuleMetarInfo")
-
-        model["modules"]["enabled"] = sorted(global_enabled)
-
-        if (
-            metar_ports
-            and not model.get(
-                "metar",
-                {},
-            ).get("startdefault")
-        ):
-            return_to = (
-                "build"
-                if request.form.get("reconfigure") == "1"
-                else "port_ident"
-            )
-            save_node_model(model)
-            return redirect(
-                url_for(
-                    "metar_default_page",
-                    return_to=return_to,
-                )
-            )
-
-        save_node_model(model)
-
-        if request.form.get("reconfigure") == "1":
-            return redirect(url_for("build_page"))
-
-        return redirect(url_for("port_ident_page"))
-
-    return render_template(
-        "port_modules.html",
-        model=model,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        modules_multi=modules_multi,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-ident", methods=["GET", "POST"])
-def port_ident_page():
-    model = load_node_model()
-    error = None
-
-    hardware = model.get("hardware", {})
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("ident_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    enabled_port_ids = [
-        str(port)
-        for port in enabled_ports
-    ]
-
-    if request.method == "POST":
-        try:
-            for port_id in enabled_port_ids:
-                node = nodes.get(port_id, {})
-
-                existing_ident = node.get("ident", {})
-                existing_short = existing_ident.get("short", {})
-                existing_long = existing_ident.get("long", {})
-
-                short_interval = request.form.get(
-                    f"port_{port_id}_short_ident_interval",
-                    "15"
-                ).strip()
-
-                long_interval = request.form.get(
-                    f"port_{port_id}_long_ident_interval",
-                    "60"
-                ).strip()
-
-                try:
-                    short_interval_value = int(short_interval)
-                except ValueError:
-                    short_interval_value = 15
-
-                try:
-                    long_interval_value = int(long_interval)
-                except ValueError:
-                    long_interval_value = 60
-
-                short_upload = request.files.get(
-                    f"port_{port_id}_short_announce_file"
-                )
-
-                long_upload = request.files.get(
-                    f"port_{port_id}_long_announce_file"
-                )
-
-                short_announce_file = save_ident_upload(
-                    short_upload,
-                    f"port{port_id}_short_ident",
-                )
-
-                long_announce_file = save_ident_upload(
-                    long_upload,
-                    f"port{port_id}_long_ident",
-                )
-
-                if not short_announce_file:
-                    short_announce_file = existing_short.get(
-                        "announce_file",
-                        ""
-                    )
-
-                if not long_announce_file:
-                    long_announce_file = existing_long.get(
-                        "announce_file",
-                        ""
-                    )
-
-                node["ident"] = {
-                    "short": {
-                        "interval": short_interval_value,
-                        "voice_enable": request.form.get(
-                            f"port_{port_id}_short_voice_enable"
-                        ) == "1",
-                        "cw_enable": request.form.get(
-                            f"port_{port_id}_short_cw_enable"
-                        ) == "1",
-                        "announce_enable": request.form.get(
-                            f"port_{port_id}_short_announce_enable"
-                        ) == "1",
-                        "announce_file": short_announce_file,
-                    },
-                    "long": {
-                        "interval": long_interval_value,
-                        "voice_enable": request.form.get(
-                            f"port_{port_id}_long_voice_enable"
-                        ) == "1",
-                        "cw_enable": request.form.get(
-                            f"port_{port_id}_long_cw_enable"
-                        ) == "1",
-                        "announce_enable": request.form.get(
-                            f"port_{port_id}_long_announce_enable"
-                        ) == "1",
-                        "announce_file": long_announce_file,
-                    },
-                }
-
-                node["ident_configured"] = True
-                nodes[port_id] = node
-
-            model["nodes"] = nodes
-
-            model.setdefault("build", {})
-            model["build"]["port_ident_configured"] = True
-
-            save_node_model(model)
-
-            return redirect_after_port_configuration(
-                "installation_identity_page"
-            )
-
-        except Exception as exc:
-            error = f"Announcement file upload failed: {exc}"
-
-    return render_template(
-        "port_ident.html",
-        model=model,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-cw", methods=["GET", "POST"])
-def port_cw_page():
-    """
-    Compatibility redirect for the former per-port CW page.
-
-    SvxLink uses one shared CW.tcl configuration, so CW amplitude,
-    pitch and speed are now configured installation-wide.
-    """
-
-    reconfigure = (
-        request.args.get("reconfigure") == "1"
-        or request.form.get("reconfigure") == "1"
-    )
-
-    if reconfigure:
-        return redirect(
-            url_for(
-                "cw_page",
-                reconfigure="1",
-            )
-        )
-
-    return redirect(url_for("cw_page"))
-
-
-@app.route("/port-courtesy", methods=["GET", "POST"])
-def port_courtesy_page():
-    """
-    Compatibility redirect for older multi-port workflow links.
-    """
-
-    reconfigure = (
-        request.args.get("reconfigure") == "1"
-        or request.form.get("reconfigure") == "1"
-    )
-
-    if reconfigure:
-        return redirect(
-            url_for(
-                "courtesy_page",
-                reconfigure="1",
-            )
-        )
-
-    return redirect(url_for("courtesy_page"))
-
-
-@app.route("/port-repeater", methods=["GET", "POST"])
-def port_repeater_page():
-    model = load_node_model()
-
-    hardware = model.get("hardware", {})
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("repeater_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    enabled_port_ids = [
-        str(port)
-        for port in enabled_ports
-    ]
-
-    repeater_port_ids = [
-        port_id
-        for port_id in enabled_port_ids
-        if nodes.get(port_id, {}).get("role") == "repeater"
-    ]
-
-    error = None
-
-    if request.method == "POST":
-        validated_repeater_values = {}
-
-        for port_id in repeater_port_ids:
-            idle_timeout = request.form.get(
-                f"port_{port_id}_idle_timeout",
-                "10",
-            ).strip()
-            sql_timeout = request.form.get(
-                f"port_{port_id}_sql_timeout",
-                "180",
-            ).strip()
-
-            try:
-                idle_timeout_value = int(
-                    idle_timeout
-                )
-                sql_timeout_value = int(
-                    sql_timeout
-                )
-            except ValueError:
-                error = (
-                    f"Port {port_id}: timeout values "
-                    "must be numeric."
-                )
-                break
-
-            if not 0 <= idle_timeout_value <= 10:
-                error = (
-                    f"Port {port_id}: idle timeout must "
-                    "be between 0 and 10 seconds."
-                )
-                break
-
-            if not 120 <= sql_timeout_value <= 300:
-                error = (
-                    f"Port {port_id}: SQL timeout must "
-                    "be between 120 and 300 seconds."
-                )
-                break
-
-            validated_repeater_values[port_id] = {
-                "idle_timeout": idle_timeout_value,
-                "sql_timeout": sql_timeout_value,
-            }
-
-        if error is None:
-            for port_id, values in (
-                validated_repeater_values.items()
-            ):
-                node = nodes.get(port_id, {})
-                repeater = node.setdefault(
-                    "repeater",
-                    {},
-                )
-                repeater.update(values)
-                repeater.pop("open_on_sql", None)
-                repeater.pop("open_sql_flank", None)
-                node["repeater_configured"] = True
-                nodes[port_id] = node
-
-            for port_id in enabled_port_ids:
-                node = nodes.get(port_id, {})
-
-                if node.get("role") != "repeater":
-                    node["repeater_configured"] = True
-                    nodes[port_id] = node
-
-            model["nodes"] = nodes
-            model.setdefault("build", {})
-            model["build"][
-                "port_repeater_configured"
-            ] = True
-
-            save_node_model(model)
-
-            return redirect_after_port_configuration(
-                "reflector_page"
-            )
-
-    return render_template(
-        "port_repeater.html",
-        model=model,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        repeater_port_ids=repeater_port_ids,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/installation-identity", methods=["GET", "POST"])
-def installation_identity_page():
-    model = load_node_model()
-
-    if not is_multiport_build(model):
-        return redirect(url_for("reflector_page"))
-
-    nodes = model.get("nodes", {})
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    installation = model.setdefault("installation", {})
-    primary_port_id = str(
-        installation.get("primary_port_id") or ""
-    )
-
-    error = None
-
-    if request.method == "POST":
-        selected_port_id = str(
-            request.form.get("primary_port_id") or ""
-        ).strip()
-
-        if selected_port_id not in enabled_ports:
-            error = "Please select an enabled primary port."
-
-        elif not nodes.get(selected_port_id, {}).get("callsign"):
-            error = (
-                f"Port {selected_port_id} must have a callsign "
-                "before it can become the primary port."
-            )
-
-        else:
-            installation["primary_port_id"] = selected_port_id
-            model["installation"] = installation
-
-            save_node_model(model)
-
-            if request.form.get("reconfigure") == "1":
-                return redirect(url_for("build_page"))
-
-            return redirect(url_for("cw_page"))
-
-    return render_template(
-        "installation_identity.html",
-        model=model,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        primary_port_id=primary_port_id,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route(
-    "/topology/independent",
-    methods=["GET", "POST"],
-)
-def topology_independent_page():
-    """
-    Assign currently unlinked ports to independent operation.
-    """
-
-    model = load_node_model()
-
-    if not is_multiport_build(model):
-        return redirect(url_for("review_page"))
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    nodes = model.get("nodes", {})
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    topology = model.setdefault("topology", {})
-
-    linked_ports = set()
-
-    reflector_link = topology.get(
-        "reflector_link",
-        {},
-    )
-
-    if isinstance(reflector_link, dict):
-        reflector_ports = reflector_link.get(
-            "ports",
-            [],
-        )
-
-        if isinstance(reflector_ports, list):
-            linked_ports.update(
-                str(port_id)
-                for port_id in reflector_ports
-            )
-
-    local_links = topology.get("local_links", [])
-
-    if isinstance(local_links, list):
-        for link in local_links:
-            if not isinstance(link, dict):
-                continue
-
-            link_ports = link.get("ports", [])
-
-            if not isinstance(link_ports, list):
-                continue
-
-            linked_ports.update(
-                str(port_id)
-                for port_id in link_ports
-            )
-
-    available_ports = [
-        port_id
-        for port_id in enabled_ports
-        if port_id not in linked_ports
-    ]
-
-    saved_independent_ports = topology.get(
-        "independent_ports",
-        [],
-    )
-
-    if not isinstance(saved_independent_ports, list):
-        saved_independent_ports = []
-
-    selected_ports = [
-        port_id
-        for port_id in available_ports
-        if port_id in {
-            str(saved_port_id)
-            for saved_port_id in saved_independent_ports
-        }
-    ]
-
-    primary_port_id = str(
-        model.get("installation", {}).get(
-            "primary_port_id"
-        )
-        or ""
-    )
-
-    if not primary_port_id and len(enabled_ports) == 1:
-        primary_port_id = enabled_ports[0]
-
-    error = None
-
-    if request.method == "POST":
-        requested_ports = [
-            str(port_id)
-            for port_id in request.form.getlist(
-                "independent_ports"
-            )
-        ]
-
-        invalid_ports = [
-            port_id
-            for port_id in requested_ports
-            if port_id not in available_ports
-        ]
-
-        if invalid_ports:
-            error = (
-                "The independent-port selection contains a port "
-                "that is unavailable or assigned to a link."
-            )
-
-        else:
-            selected_ports = [
-                port_id
-                for port_id in available_ports
-                if port_id in requested_ports
-            ]
-
-            topology["independent_ports"] = selected_ports
-            model["topology"] = topology
-
-            save_node_model(model)
-
-            route_arguments = {}
-
-            if request.form.get("reconfigure") == "1":
-                route_arguments["reconfigure"] = "1"
-
-            return redirect(
-                url_for(
-                    "topology_page",
-                    **route_arguments,
-                )
-            )
-
-    return render_template(
-        "topology_independent.html",
-        model=model,
-        available_ports=available_ports,
-        nodes=nodes,
-        selected_ports=selected_ports,
-        primary_port_id=primary_port_id,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route(
-    "/topology/local-link/<int:link_index>",
-    methods=["GET", "POST"],
-)
-def topology_local_link_edit_page(link_index):
-    """
-    Edit or remove one existing operator-named local link.
-    """
-
-    model = load_node_model()
-
-    if not is_multiport_build(model):
-        return redirect(url_for("review_page"))
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    nodes = model.get("nodes", {})
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    topology = model.get("topology", {})
-    local_links = topology.get("local_links", [])
-
-    if (
-        not isinstance(local_links, list)
-        or link_index < 0
-        or link_index >= len(local_links)
-        or not isinstance(local_links[link_index], dict)
-    ):
-        return redirect(url_for("topology_page"))
-
-    link = local_links[link_index]
-
-    reflector_link = topology.get(
-        "reflector_link",
-        {},
-    )
-
-    if not isinstance(reflector_link, dict):
-        reflector_link = {}
-
-    reflector_name = str(
-        reflector_link.get("name")
-        or "LinkToReflector"
-    )
-
-    reflector_ports = reflector_link.get("ports", [])
-
-    if not isinstance(reflector_ports, list):
-        reflector_ports = []
-
-    unavailable_ports = {
-        str(port_id)
-        for port_id in reflector_ports
-    }
-
-    for other_index, other_link in enumerate(local_links):
-        if other_index == link_index:
-            continue
-
-        if not isinstance(other_link, dict):
-            continue
-
-        other_ports = other_link.get("ports", [])
-
-        if not isinstance(other_ports, list):
-            continue
-
-        unavailable_ports.update(
-            str(port_id)
-            for port_id in other_ports
-        )
-
-    available_ports = [
-        port_id
-        for port_id in enabled_ports
-        if port_id not in unavailable_ports
-    ]
-
-    saved_link_ports = link.get("ports", [])
-
-    if not isinstance(saved_link_ports, list):
-        saved_link_ports = []
-
-    selected_ports = [
-        port_id
-        for port_id in available_ports
-        if port_id in {
-            str(saved_port_id)
-            for saved_port_id in saved_link_ports
-        }
-    ]
-
-    saved_independent_ports = topology.get(
-        "independent_ports",
-        [],
-    )
-
-    if not isinstance(saved_independent_ports, list):
-        saved_independent_ports = []
-
-    independent_port_ids = {
-        str(port_id)
-        for port_id in saved_independent_ports
-    }
-
-    original_name = str(
-        link.get("name")
-        or ""
-    )
-
-    available_assignments = {}
-
-    for port_id in available_ports:
-        if port_id in selected_ports:
-            available_assignments[port_id] = (
-                original_name or "Current local link"
-            )
-
-        elif port_id in independent_port_ids:
-            available_assignments[port_id] = (
-                "Independent operation"
-            )
-
-        else:
-            available_assignments[port_id] = "Unassigned"
-
-    entered_name = original_name
-    error = None
-
-    if request.method == "POST":
-        action = str(
-            request.form.get("action")
-            or "save"
-        ).strip().lower()
-
-        if action == "delete":
-            local_links.pop(link_index)
-            topology["local_links"] = local_links
-            model["topology"] = topology
-
-            save_node_model(model)
-
-            route_arguments = {}
-
-            if request.form.get("reconfigure") == "1":
-                route_arguments["reconfigure"] = "1"
-
-            return redirect(
-                url_for(
-                    "topology_page",
-                    **route_arguments,
-                )
-            )
-
-        entered_name = str(
-            request.form.get("local_link_name")
-            or ""
-        ).strip()
-
-        requested_ports = [
-            str(port_id)
-            for port_id in request.form.getlist(
-                "local_link_ports"
-            )
-        ]
-
-        selected_ports = [
-            port_id
-            for port_id in available_ports
-            if port_id in requested_ports
-        ]
-
-        invalid_ports = [
-            port_id
-            for port_id in requested_ports
-            if port_id not in available_ports
-        ]
-
-        other_names = {
-            str(other_link.get("name"))
-            for other_index, other_link in enumerate(
-                local_links
-            )
-            if (
-                other_index != link_index
-                and isinstance(other_link, dict)
-                and other_link.get("name")
-            )
-        }
-
-        name_error = validate_local_link_name(
-            entered_name,
-            reflector_name,
-        )
-
-        if action != "save":
-            error = "Invalid local-link action."
-
-        elif name_error:
-            error = name_error
-
-        elif entered_name in other_names:
-            error = (
-                f"Local-link name {entered_name} is already in use."
-            )
-
-        elif invalid_ports:
-            error = (
-                "The local-link selection contains a port that "
-                "is unavailable or assigned to another link."
-            )
-
-        elif len(selected_ports) < 2:
-            error = (
-                "A local link must contain at least two "
-                "available ports."
-            )
-
-        else:
-            link["name"] = entered_name
-            link["ports"] = selected_ports
-            link.setdefault("default_active", True)
-            link.setdefault("timeout", 300)
-
-            local_links[link_index] = link
-            topology["local_links"] = local_links
-
-            topology["independent_ports"] = [
-                port_id
-                for port_id in enabled_ports
-                if (
-                    port_id in independent_port_ids
-                    and port_id not in selected_ports
-                )
-            ]
-
-            model["topology"] = topology
-
-            save_node_model(model)
-
-            route_arguments = {}
-
-            if request.form.get("reconfigure") == "1":
-                route_arguments["reconfigure"] = "1"
-
-            return redirect(
-                url_for(
-                    "topology_page",
-                    **route_arguments,
-                )
-            )
-
-    return render_template(
-        "topology_local_link_edit.html",
-        model=model,
-        link_index=link_index,
-        available_ports=available_ports,
-        nodes=nodes,
-        available_assignments=available_assignments,
-        entered_name=entered_name,
-        selected_ports=selected_ports,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route(
-    "/topology/local-link/add",
-    methods=["GET", "POST"],
-)
-def topology_local_link_add_page():
-    """
-    Create an operator-named local link from currently available ports.
-    """
-
-    model = load_node_model()
-
-    if not is_multiport_build(model):
-        return redirect(url_for("review_page"))
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    nodes = model.get("nodes", {})
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    topology = model.setdefault("topology", {})
-
-    reflector_link = topology.setdefault(
-        "reflector_link",
-        {},
-    )
-
-    reflector_name = str(
-        reflector_link.get("name")
-        or "LinkToReflector"
-    )
-
-    reflector_ports = reflector_link.get("ports", [])
-
-    if not isinstance(reflector_ports, list):
-        reflector_ports = []
-
-    reflector_port_ids = {
-        str(port_id)
-        for port_id in reflector_ports
-    }
-
-    local_links = topology.setdefault(
-        "local_links",
-        [],
-    )
-
-    error = None
-
-    if not isinstance(local_links, list):
-        local_links = []
-        error = (
-            "The saved local-link configuration is invalid and "
-            "must be repaired before another link can be added."
-        )
-
-    locally_assigned_ports = set()
-
-    for link in local_links:
-        if not isinstance(link, dict):
-            continue
-
-        link_ports = link.get("ports", [])
-
-        if not isinstance(link_ports, list):
-            continue
-
-        locally_assigned_ports.update(
-            str(port_id)
-            for port_id in link_ports
-        )
-
-    available_ports = [
-        port_id
-        for port_id in enabled_ports
-        if (
-            port_id not in reflector_port_ids
-            and port_id not in locally_assigned_ports
-        )
-    ]
-
-    independent_ports = topology.get(
-        "independent_ports",
-        [],
-    )
-
-    if not isinstance(independent_ports, list):
-        independent_ports = []
-
-    independent_port_ids = {
-        str(port_id)
-        for port_id in independent_ports
-    }
-
-    available_assignments = {
-        port_id: (
-            "Independent operation"
-            if port_id in independent_port_ids
-            else "Unassigned"
-        )
-        for port_id in available_ports
-    }
-
-    entered_name = ""
-    selected_ports = []
-
-    if request.method == "POST":
-        entered_name = str(
-            request.form.get("local_link_name")
-            or ""
-        ).strip()
-
-        requested_ports = [
-            str(port_id)
-            for port_id in request.form.getlist(
-                "local_link_ports"
-            )
-        ]
-
-        selected_ports = [
-            port_id
-            for port_id in available_ports
-            if port_id in requested_ports
-        ]
-
-        submitted_invalid_ports = [
-            port_id
-            for port_id in requested_ports
-            if port_id not in available_ports
-        ]
-
-        existing_names = {
-            str(link.get("name"))
-            for link in local_links
-            if (
-                isinstance(link, dict)
-                and link.get("name")
-            )
-        }
-
-        name_error = validate_local_link_name(
-            entered_name,
-            reflector_name,
-        )
-
-        if error:
-            pass
-
-        elif name_error:
-            error = name_error
-
-        elif entered_name in existing_names:
-            error = (
-                f"Local-link name {entered_name} is already in use."
-            )
-
-        elif submitted_invalid_ports:
-            error = (
-                "The local-link selection contains a port that "
-                "is unavailable or already assigned to another link."
-            )
-
-        elif len(selected_ports) < 2:
-            error = (
-                "Select at least two available ports for the "
-                "new local link."
-            )
-
-        else:
-            local_links.append({
-                "name": entered_name,
-                "ports": selected_ports,
-                "default_active": True,
-                "timeout": 300,
-            })
-
-            topology["local_links"] = local_links
-
-            topology["independent_ports"] = [
-                port_id
-                for port_id in enabled_ports
-                if (
-                    port_id in independent_port_ids
-                    and port_id not in selected_ports
-                )
-            ]
-
-            model["topology"] = topology
-            save_node_model(model)
-
-            route_arguments = {}
-
-            if request.form.get("reconfigure") == "1":
-                route_arguments["reconfigure"] = "1"
-
-            return redirect(
-                url_for(
-                    "topology_page",
-                    **route_arguments,
-                )
-            )
-
-    return render_template(
-        "topology_local_link.html",
-        model=model,
-        available_ports=available_ports,
-        nodes=nodes,
-        available_assignments=available_assignments,
-        entered_name=entered_name,
-        selected_ports=selected_ports,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route(
-    "/topology/reflector",
-    methods=["GET", "POST"],
-)
-def topology_reflector_page():
-    """
-    Select which enabled ports participate in LinkToReflector.
-
-    The primary port is compulsory. Selecting a port for the
-    reflector removes it from local-link and independent assignments.
-    """
-
-    model = load_node_model()
-
-    if not is_multiport_build(model):
-        return redirect(url_for("reflector_page"))
-
-    reflector = model.get("reflector", {})
-
-    if not reflector.get("enabled"):
-        return redirect(url_for("reflector_page"))
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    nodes = model.get("nodes", {})
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    primary_port_id = str(
-        model.get("installation", {}).get(
-            "primary_port_id"
-        )
-        or ""
-    )
-
-    if not primary_port_id and len(enabled_ports) == 1:
-        primary_port_id = enabled_ports[0]
-
-    if primary_port_id not in enabled_ports:
-        return redirect(
-            url_for("installation_identity_page")
-        )
-
-    topology = model.setdefault("topology", {})
-
-    reflector_link = topology.setdefault(
-        "reflector_link",
-        {},
-    )
-
-    current_reflector_ports = [
-        str(port)
-        for port in reflector_link.get("ports", [])
-        if str(port) in enabled_ports
-    ]
-
-    error = None
-
-    if request.method == "POST":
-        requested_ports = [
-            str(port)
-            for port in request.form.getlist(
-                "reflector_ports"
-            )
-        ]
-
-        invalid_ports = [
-            port_id
-            for port_id in requested_ports
-            if port_id not in enabled_ports
-        ]
-
-        if invalid_ports:
-            error = (
-                "The reflector selection contains a disabled "
-                "or unknown port."
-            )
-
-        elif primary_port_id not in requested_ports:
-            error = (
-                f"Primary port {primary_port_id} must remain "
-                "connected to LinkToReflector."
-            )
-
-        else:
-            selected_ports = [
-                port_id
-                for port_id in enabled_ports
-                if port_id in requested_ports
-            ]
-
-            reflector_link["name"] = "LinkToReflector"
-            reflector_link["ports"] = selected_ports
-            reflector_link.setdefault(
-                "default_active",
-                True,
-            )
-            reflector_link.setdefault(
-                "timeout",
-                300,
-            )
-
-            topology["reflector_link"] = reflector_link
-
-            local_links = topology.get(
-                "local_links",
-                [],
-            )
-
-            if isinstance(local_links, list):
-                for link in local_links:
-                    if not isinstance(link, dict):
-                        continue
-
-                    link_ports = link.get("ports")
-
-                    if not isinstance(link_ports, list):
-                        continue
-
-                    link["ports"] = [
-                        str(port_id)
-                        for port_id in link_ports
-                        if (
-                            str(port_id) in enabled_ports
-                            and str(port_id)
-                            not in selected_ports
-                        )
-                    ]
-
-            independent_ports = topology.get(
-                "independent_ports",
-                [],
-            )
-
-            if isinstance(independent_ports, list):
-                topology["independent_ports"] = [
-                    str(port_id)
-                    for port_id in independent_ports
-                    if (
-                        str(port_id) in enabled_ports
-                        and str(port_id)
-                        not in selected_ports
-                    )
-                ]
-
-            model["topology"] = topology
-            save_node_model(model)
-
-            route_arguments = {}
-
-            if request.form.get("reconfigure") == "1":
-                route_arguments["reconfigure"] = "1"
-
-            return redirect(
-                url_for(
-                    "topology_page",
-                    **route_arguments,
-                )
-            )
-
-    return render_template(
-        "topology_reflector.html",
-        model=model,
-        enabled_ports=enabled_ports,
-        nodes=nodes,
-        primary_port_id=primary_port_id,
-        current_reflector_ports=current_reflector_ports,
-        error=error,
-        version_info=get_version_info(),
-    )
-
-
-@app.route(
-    "/topology",
-    methods=["GET", "POST"],
-)
-def topology_page():
-    """
-    Display the current installation topology without modifying it.
-    """
-
-    model = load_node_model()
-
-    if not is_multiport_build(model):
-        return redirect(url_for("review_page"))
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    nodes = model.get("nodes", {})
-
-    if not enabled_ports:
-        return redirect(url_for("hardware_ports_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    topology = model.get("topology", {})
-
-    if not isinstance(topology, dict):
-        topology = {}
-
-    reflector = model.get("reflector", {})
-    reflector_enabled = bool(reflector.get("enabled"))
-
-    reflector_route = str(
-        reflector.get("route")
-        or "none"
-    ).strip().lower()
-
-    reflector_route_labels = {
-        "none": "Disabled",
-        "federation": "Federation",
-        "v2": "Independent Protocol 2",
-        "v3": "Protocol 3 with X.509 certificates",
-    }
-
-    reflector_route_label = (
-        reflector_route_labels.get(
-            reflector_route,
-            "Unknown reflector route",
-        )
-    )
-
-    primary_port_id = str(
-        model.get("installation", {}).get(
-            "primary_port_id"
-        )
-        or ""
-    )
-
-    if not primary_port_id and len(enabled_ports) == 1:
-        primary_port_id = enabled_ports[0]
-
-    logic_names = get_topology_ports(model)
-
-    assignments = get_topology_memberships(model)
-
-    incomplete_issues = get_incomplete_topology_ports(
-        model
-    )
-
-    issues_by_port = {
-        port_id: []
-        for port_id in enabled_ports
-    }
-
-    for saved_issue in incomplete_issues:
-        issue = dict(saved_issue)
-        port_id = str(issue.get("port_id") or "")
-
-        endpoint = issue.get("endpoint")
-        endpoint_values = issue.get("values", {})
-
-        if not isinstance(endpoint_values, dict):
-            endpoint_values = {}
-
-        route_arguments = dict(endpoint_values)
-        route_arguments["return_to"] = "topology"
-
-        if request.args.get("reconfigure") == "1":
-            route_arguments["reconfigure"] = "1"
-
-        if endpoint:
-            issue["configure_url"] = url_for(
-                endpoint,
-                **route_arguments,
-            )
-        else:
-            issue["configure_url"] = None
-
-        if port_id in issues_by_port:
-            issues_by_port[port_id].append(issue)
-
-    port_rows = []
-
-    for port_id in enabled_ports:
-        node = nodes.get(port_id, {})
-
-        port_issues = issues_by_port[port_id]
-
-        port_rows.append({
-            "port_id": port_id,
-            "callsign": node.get("callsign"),
-            "role": node.get("role"),
-            "logic_name": logic_names.get(
-                port_id,
-                f"Port{port_id}Logic",
-            ),
-            "is_primary": port_id == primary_port_id,
-            "assignments": assignments[port_id],
-            "configuration_complete": not port_issues,
-            "configuration_issues": port_issues,
-        })
-
-    topology_errors = validate_topology(model)
-
-    if request.method == "POST":
-        if not topology_errors:
-            model.setdefault("build", {})
-            model["build"]["topology_configured"] = True
-
-            save_node_model(model)
-
-            if request.form.get("reconfigure") == "1":
-                return redirect(url_for("build_page"))
-
-            return redirect(
-                url_for("port_final_review_page")
-            )
-    return render_template(
-        "topology.html",
-        model=model,
-        topology=topology,
-        reflector_enabled=reflector_enabled,
-        reflector_route_label=reflector_route_label,
-        primary_port_id=primary_port_id,
-        primary_callsign=get_primary_callsign(model),
-        port_rows=port_rows,
-        topology_errors=topology_errors,
-        version_info=get_version_info(),
-    )
-
-
-@app.route("/port-final-review", methods=["GET", "POST"])
-def port_final_review_page():
-    model = load_node_model()
-    reconfigure = (
-        request.values.get("reconfigure") == "1"
-    )
-    hardware = model.get("hardware", {})
-    nodes = model.get("nodes", {})
-    enabled_ports = model.get("ports", {}).get("enabled", [])
-
-    if not is_multiport_build(model):
-        return redirect(url_for("status_page"))
-
-    if not nodes:
-        return redirect(url_for("port_config_page"))
-
-    topology_errors = validate_topology(model)
-    topology_configured = bool(
-        model.get("build", {}).get(
-            "topology_configured"
-        )
-    )
-
-    if topology_errors or not topology_configured:
-        return redirect(url_for("topology_page"))
-
-    enabled_port_ids = [
-        str(port)
-        for port in enabled_ports
-    ]
-
-    required_flags = [
-        "node_details_configured",
-        "squelch_configured",
-        "ident_configured",
-        "repeater_configured",
-    ]
-
-    incomplete = []
-
-    for port_id in enabled_port_ids:
-        node = nodes.get(port_id, {})
-
-        for flag in required_flags:
-            if not node.get(flag):
-                incomplete.append({
-                    "port_id": port_id,
-                    "node": node,
-                    "missing": flag,
-                })
-    if not model.get("build", {}).get("tones_configured"):
-        incomplete.append({
-            "port_id": None,
-            "node": {},
-            "missing": "tones_configured",
-        })
-    if request.method == "POST":
-        if incomplete:
-            return redirect(url_for("port_final_review_page"))
-
-        model.setdefault("build", {})
-        model["build"]["port_final_review_confirmed"] = True
-        save_node_model(model)
-        if reconfigure:
-            return redirect(url_for("build_page"))
-
-        return redirect(url_for("review_page"))
-
-    return render_template(
-        "port_final_review.html",
-        model=model,
-        nodes=nodes,
-        enabled_ports=enabled_ports,
-        incomplete=incomplete,
-        reconfigure=reconfigure,
-        version_info=get_version_info(),
-    )
-#def render_port_rx_section(model, port_id, node):
-#    """
-#    Render one Rx section for an ICS port.
-#    """
-#
-#    audio = node.get("audio", {})
-#    squelch = node.get("squelch", {})
-#    gpio = node.get("gpio", {})
-#
-#    rx_name = f"Rx{port_id}"
-#    audio_dev = audio.get("rx_audio", f"alsa:rx{port_id}")
-#
-#    method = squelch.get("method", "gpiod")
-#    ctcss_mode = squelch.get("ctcss_mode", "radio")
-#    ctcss_freq = squelch.get("ctcss_freq")
-#
-#    lines = [
-#        f"[{rx_name}]",
-#        "TYPE=Local",
-#        f"AUDIO_DEV={audio_dev}",
-#        "AUDIO_CHANNEL=0",
-#        "SQL_DET=GPIOD" if method == "gpiod" else "SQL_DET=CTCSS",
-#        f"SQL_HANGTIME={model.get('sql_hangtime', 20)}",
-#        f"SQL_TAIL_ELIM={model.get('sql_tail_elim', 270)}",
-#    ]
-#
-#    if method == "gpiod":
-#        sql_gpio = gpio.get("cos", f"RX_{port_id}")
-#
-#        if gpio.get("cos_invert"):
-#            sql_gpio = f"!{sql_gpio}"
-#
-#        lines.extend([
-#            f"SQL_GPIO={sql_gpio}",
-#        ])        
-#    if method == "ctcss" and ctcss_mode in ("rx", "rx_tx") and ctcss_freq:
-#        lines.extend([
-#            f"CTCSS_FQ={ctcss_freq}",
-#            "CTCSS_SNR_OFFSET=0",
-#            "CTCSS_OPEN_THRESH=15",
-#            "CTCSS_CLOSE_THRESH=9",
-#        ])
-#
-#    return "\n".join(lines)
-#
-#
-#def render_port_tx_section(model, port_id, node):
-#    """
-#    Render one Tx section for an ICS port.
-#    """
-#
-#    audio = node.get("audio", {})
-#    gpio = node.get("gpio", {})
-#    squelch = node.get("squelch", {})
-#
-#    tx_name = f"Tx{port_id}"
-#    audio_dev = audio.get("tx_audio", f"alsa:tx{port_id}")
-#
-#    ctcss_mode = squelch.get("ctcss_mode", "radio")
-#    ctcss_freq = squelch.get("ctcss_freq")
-#
-#    ptt_gpio = gpio.get("ptt", f"TX_{port_id}")
-#
-#    if gpio.get("ptt_invert"):
-#        ptt_gpio = f"!{ptt_gpio}"
-#
-#    lines = [
-#        f"[{tx_name}]",
-#        "TYPE=Local",
-#        f"AUDIO_DEV={audio_dev}",
-#        "AUDIO_CHANNEL=0",
-#        "PTT_TYPE=GPIOD",
-#        f"PTT_GPIO={ptt_gpio}",
-#    ]
-#
-#    if ctcss_mode == "rx_tx" and ctcss_freq:
-#        lines.extend([
-#            f"CTCSS_FQ={ctcss_freq}",
-#            "CTCSS_LEVEL=9",
-#        ])
-#
-#    return "\n".join(lines)
-
-
-# def render_multiport_rx_tx_sections(model):
-#     """
-#     Render all Rx and Tx sections for enabled ICS ports.
-#     """
-# 
-#     nodes = model.get("nodes", {})
-#     enabled_ports = model.get("ports", {}).get("enabled", [])
-# 
-#     rx_sections = []
-#     tx_sections = []
-# 
-#     for port in enabled_ports:
-#         port_id = str(port)
-#         node = nodes.get(port_id, {})
-# 
-#         if not node:
-#             continue
-# 
-#         rx_sections.append(
-#             render_port_rx_section(model, port_id, node)
-#         )
-# 
-#         tx_sections.append(
-#             render_port_tx_section(model, port_id, node)
-#         )
-# 
-#     return {
-#         "rx_sections": "\n\n".join(rx_sections),
-#         "tx_sections": "\n\n".join(tx_sections),
-#     }
 
 @app.route("/node", methods=["GET", "POST"])
 def node_page():
     model = load_node_model()
     error = None
 
-    model.setdefault("audio", {})
-    model["audio"].setdefault("deemphasis", False)
-    model["audio"].setdefault("preemphasis", False)
+    callsign = model.get("node", {}).get("callsign") or ""
 
     if request.method == "POST":
-        node_type = request.form.get("node_type")
         callsign = request.form.get(
-            "callsign",
-            "",
+            "callsign", ""
         ).strip().upper()
 
-        tx_delay, tx_delay_errors = parse_tx_delay(
-            request.form.get("tx_delay"),
-        )
+        if not callsign:
+            error = "Please enter the repeater callsign."
 
-        if node_type not in ("simplex", "repeater"):
-            error = "Please select Simplex or Repeater."
-        elif not callsign:
-            error = "Please enter a callsign."
-        elif tx_delay_errors:
-            error = " ".join(tx_delay_errors)
+        elif not all(
+            char.isascii() and char.isalnum()
+            for char in callsign
+        ):
+            error = (
+                "The repeater callsign must contain "
+                "only letters and numbers."
+            )
+
         else:
-            model["node"]["type"] = node_type
+            model["node"]["type"] = "repeater"
             model["node"]["callsign"] = callsign
-            model["tx_delay"] = tx_delay
-
-            model["audio"]["deemphasis"] = (
-                request.form.get("deemphasis") == "1"
-            )
-            model["audio"]["preemphasis"] = (
-                request.form.get("preemphasis") == "1"
-            )
 
             save_node_model(model)
+
             if request.form.get("reconfigure") == "1":
                 return redirect(url_for("build_page"))
-            return redirect(url_for("interface_page"))
 
-    return render_template("node.html", model=model, error=error)
+            return redirect(url_for("operating_modes_page"))
+
+    return render_template(
+        "node.html",
+        model=model,
+        callsign=callsign,
+        error=error,
+    )
 
 
-@app.route("/interface", methods=["GET", "POST"])
-def interface_page():
+@app.route("/operating-modes", methods=["GET", "POST"])
+def operating_modes_page():
     model = load_node_model()
     error = None
 
-    platform_id = model.get("platform", {}).get("id", "unknown")
-    supports_gpiod = platform_id in ("raspberry_pi", "nanopi_neo")
+    profile_id = model.get("modem", {}).get("profile_id")
 
-    gpio_data = prepare_gpio_lines(platform_id)
+    if not profile_id:
+        return redirect(url_for("modem_page"))
 
-    gpio_lines = flatten_gpio_lines(
-        data=gpio_data,
-        chip_filter="gpiochip0",
+    try:
+        capabilities = get_modem_capabilities(profile_id)
+    except (OSError, ValueError):
+        return redirect(url_for("modem_page"))
+
+    mmdvm = model.setdefault("mmdvm", {})
+    fm = mmdvm.setdefault("fm", {})
+    dmr = mmdvm.setdefault("dmr", {})
+
+    fm_enabled = fm.get("enabled", False)
+    dmr_enabled = dmr.get("enabled", False)
+
+    if fm_enabled and dmr_enabled:
+        operating_mode = "fm_dmr"
+    elif fm_enabled:
+        operating_mode = "fm"
+    elif dmr_enabled:
+        operating_mode = "dmr"
+    else:
+        operating_mode = ""
+
+    if request.method == "POST":
+        operating_mode = request.form.get(
+            "operating_mode", ""
+        ).strip()
+
+        if operating_mode not in ("fm", "dmr", "fm_dmr"):
+            error = "Please select an operating mode."
+
+        else:
+            fm_enabled = operating_mode in ("fm", "fm_dmr")
+            dmr_enabled = operating_mode in ("dmr", "fm_dmr")
+
+            if fm_enabled and not capabilities.get("fm"):
+                error = "The selected modem does not support FM."
+
+            elif dmr_enabled and not capabilities.get("dmr"):
+                error = "The selected modem does not support DMR."
+
+            else:
+                fm["enabled"] = fm_enabled
+                dmr["enabled"] = dmr_enabled
+
+                mmdvm["duplex"] = True
+
+                model.setdefault("dmrgateway", {})
+                model["dmrgateway"]["enabled"] = dmr_enabled
+
+                save_node_model(model)
+
+                if request.form.get("reconfigure") == "1":
+                    return redirect(
+                        url_for(
+                            "modem_radio_page",
+                            reconfigure="1",
+                        )
+                    )
+
+                return redirect(url_for("modem_radio_page"))
+
+    return render_template(
+        "operating_modes.html",
+        model=model,
+        capabilities=capabilities,
+        operating_mode=operating_mode,
+        error=error,
+    )
+
+
+
+@app.route("/modem-radio", methods=["GET", "POST"])
+def modem_radio_page():
+    model = load_node_model()
+    errors = []
+
+    mmdvm = model.setdefault("mmdvm", {})
+    radio = mmdvm.setdefault("radio", {})
+
+    fm_enabled = mmdvm.get("fm", {}).get("enabled", False)
+    dmr_enabled = mmdvm.get("dmr", {}).get("enabled", False)
+
+    if not fm_enabled and not dmr_enabled:
+        return redirect(url_for("operating_modes_page"))
+
+    values = dict(radio)
+
+    values["rx_frequency"] = frequency_to_mhz(
+        mmdvm.get("rx_frequency")
+    )
+
+    values["tx_frequency"] = frequency_to_mhz(
+        mmdvm.get("tx_frequency")
     )
 
     if request.method == "POST":
-        interface_mode = request.form.get("interface_mode")
 
-        if interface_mode not in ("hidraw", "gpiod", "hybrid", "serial"):
-            interface_mode = "hidraw"
-
-        model.setdefault("interface", {})
-        model.setdefault("serial", {})
-        model.setdefault("gpio", {})
-        model["gpio"].setdefault("sql", {})
-        model["gpio"].setdefault("ptt", {})
-
-        model["interface"]["mode"] = interface_mode
-
-        if interface_mode == "hidraw":
-            model["interface"]["sql_source"] = "hidraw"
-            model["interface"]["ptt_source"] = "hidraw"
-
-        elif interface_mode == "hybrid":
-            model["interface"]["sql_source"] = "gpiod"
-            model["interface"]["ptt_source"] = "hidraw"
-
-        elif interface_mode == "serial":
-            model["interface"]["sql_source"] = "serial"
-            model["interface"]["ptt_source"] = "serial"
-
-        else:
-            model["interface"]["sql_source"] = "gpiod"
-            model["interface"]["ptt_source"] = "gpiod"
-
-        uses_sql_gpiod = (
-            model["interface"]["sql_source"] == "gpiod"
+        frequencies, updated_radio, errors = (
+            parse_modem_radio_form(
+                request.form,
+                radio,
+            )
         )
 
-        uses_ptt_gpiod = (
-            model["interface"]["ptt_source"] == "gpiod"
-        )
+        if not errors:
+            mmdvm.update(frequencies)
+            mmdvm["radio"] = updated_radio
+            mmdvm["duplex"] = True
 
-        if interface_mode == "serial":
-            model["serial"]["sql_port"] = request.form.get(
-                "serial_sql_port",
-                "/dev/ttyS0",
-            ).strip()
+            save_node_model(model)
 
-            model["serial"]["sql_pin"] = request.form.get(
-                "serial_sql_pin",
-                "CTS",
-            ).strip().upper()
+            route_arguments = {}
 
-            model["serial"]["ptt_port"] = request.form.get(
-                "serial_ptt_port",
-                "/dev/ttyS0",
-            ).strip()
+            if request.form.get("reconfigure") == "1":
+                route_arguments["reconfigure"] = "1"
 
-            model["serial"]["ptt_pin"] = request.form.get(
-                "serial_ptt_pin",
-                "RTS",
-            ).strip().upper()
+            if fm_enabled:
+                return redirect(
+                    url_for(
+                        "mmdvm_fm_page",
+                        **route_arguments,
+                    )
+                )
 
-        sql_line = (
-            request.form.get("sql_gpio_line")
-            if uses_sql_gpiod
-            else None
-        )
-
-        ptt_line = (
-            request.form.get("ptt_gpio_line")
-            if uses_ptt_gpiod
-            else None
-        )
-
-        if (
-            uses_sql_gpiod
-            and uses_ptt_gpiod
-            and sql_line
-            and ptt_line
-            and sql_line == ptt_line
-        ):
-            error = "SQL and PTT cannot use the same GPIO line."
-
-            return render_template(
-                "interface.html",
-                model=model,
-                error=error,
-                gpio_lines=gpio_lines,
-                supports_gpiod=supports_gpiod,
+            return redirect(
+                url_for(
+                    "mmdvm_dmr_page",
+                    **route_arguments,
+                )
             )
 
-        if uses_sql_gpiod and sql_line:
-            model["gpio"]["sql"]["chip"] = "gpiochip0"
-            model["gpio"]["sql"]["line"] = int(sql_line)
+        values.update(request.form.to_dict())
 
-        if uses_ptt_gpiod and ptt_line:
-            model["gpio"]["ptt"]["chip"] = "gpiochip0"
-            model["gpio"]["ptt"]["line"] = int(ptt_line)
-
-        save_node_model(model)
-        if request.form.get("reconfigure") == "1":
-            return redirect(url_for("build_page"))
-        return redirect(url_for("squelch_page"))
+        for field in RADIO_BOOLEAN_FIELDS:
+            values[field] = request.form.get(field) == "1"
 
     return render_template(
-        "interface.html",
+        "modem_radio.html",
         model=model,
-        error=error,
-        gpio_lines=gpio_lines,
-        supports_gpiod=supports_gpiod,
+        values=values,
+        radio_integer_fields=RADIO_INTEGER_FIELDS,
+        errors=errors,
+    )
+
+
+@app.route("/mmdvm-fm", methods=["GET", "POST"])
+def mmdvm_fm_page():
+    model = load_node_model()
+    errors = []
+
+    mmdvm = model.setdefault("mmdvm", {})
+    fm = mmdvm.setdefault("fm", {})
+    dmr = mmdvm.setdefault("dmr", {})
+
+    route_arguments = {}
+
+    if request.values.get("reconfigure") == "1":
+        route_arguments["reconfigure"] = "1"
+
+    if not fm.get("enabled", False):
+
+        if dmr.get("enabled", False):
+            return redirect(
+                url_for(
+                    "mmdvm_dmr_page",
+                    **route_arguments,
+                )
+            )
+
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **route_arguments,
+            )
+        )
+
+    values = dict(fm)
+
+    if request.method == "POST":
+
+        updated_fm, errors = parse_mmdvm_fm_form(
+            request.form,
+            fm,
+            CTCSS_TONES,
+        )
+
+        if not errors:
+            mmdvm["fm"] = updated_fm
+
+            save_node_model(model)
+
+            return redirect(
+                url_for(
+                    "svxbridge_page",
+                    **route_arguments,
+                )
+            )
+
+        values.update(request.form.to_dict())
+
+        for field in FM_BOOLEAN_FIELDS:
+            values[field] = request.form.get(field) == "1"
+
+    return render_template(
+        "mmdvm_fm.html",
+        model=model,
+        values=values,
+        ctcss_tones=CTCSS_TONES,
+        fm_integer_fields=FM_INTEGER_FIELDS,
+        fm_float_fields=FM_FLOAT_FIELDS,
+        errors=errors,
+    )
+
+
+@app.route("/svxbridge", methods=["GET", "POST"])
+def svxbridge_page():
+    model = load_node_model()
+    errors = []
+
+    mmdvm = model.setdefault("mmdvm", {})
+    fm = mmdvm.setdefault("fm", {})
+    dmr = mmdvm.setdefault("dmr", {})
+
+    route_arguments = {}
+
+    if request.values.get("reconfigure") == "1":
+        route_arguments["reconfigure"] = "1"
+
+    if not fm.get("enabled", False):
+
+        if dmr.get("enabled", False):
+            return redirect(
+                url_for(
+                    "mmdvm_dmr_page",
+                    **route_arguments,
+                )
+            )
+
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **route_arguments,
+            )
+        )
+
+    bridge = model.setdefault("svxbridge", {})
+    values = dict(bridge)
+
+    if request.method == "POST":
+
+        updated_bridge, errors = parse_svxbridge_form(
+            request.form,
+            bridge,
+        )
+
+        if not errors:
+            model["svxbridge"] = updated_bridge
+
+            save_node_model(model)
+
+            return redirect(
+                url_for(
+                    "ident_page",
+                    **route_arguments,
+                )
+            )
+
+        values.update(request.form.to_dict())
+
+    return render_template(
+        "svxbridge.html",
+        model=model,
+        values=values,
+        bridge_address_fields=BRIDGE_ADDRESS_FIELDS,
+        bridge_port_fields=BRIDGE_PORT_FIELDS,
+        bridge_gain_fields=BRIDGE_GAIN_FIELDS,
+        bridge_pty_fields=BRIDGE_PTY_FIELDS,
+        errors=errors,
     )
 
 
@@ -3901,137 +1070,23 @@ def reconfigure_reset_page():
         "reconfigure_reset.html",
         error=None,
     )
-    
-
-@app.route("/squelch", methods=["GET", "POST"])
-def squelch_page():
-    model = load_node_model()
-    error = None
-
-    model.setdefault("squelch", {})
-
-    platform_id = model.get(
-        "platform",
-        {},
-    ).get(
-        "id",
-        "unknown",
-    )
-
-    supports_gpiod = platform_id in (
-        "raspberry_pi",
-        "nanopi_neo",
-    )
-
-    allowed_methods = {
-        "hidraw",
-        "serial",
-        "ctcss",
-    }
-
-    if supports_gpiod:
-        allowed_methods.add("gpiod")
-
-    if request.method == "POST":
-        valid_ctcss_values = {
-            value
-            for value, _label in CTCSS_FREQUENCIES
-        }
-
-        squelch, squelch_errors = (
-            parse_squelch_form(
-                request.form,
-                allowed_methods,
-                valid_ctcss_values,
-            )
-        )
-
-        if squelch_errors:
-            error = " ".join(squelch_errors)
-
-        else:
-            model["squelch"] = squelch
-
-            model.setdefault("serial", {})
-            model.setdefault("hidraw", {})
-            model.setdefault("gpio", {})
-            model["gpio"].setdefault("sql", {})
-            model["gpio"].setdefault("ptt", {})
-
-            model["serial"]["sql_port"] = str(
-                request.form.get(
-                    "serial_sql_port",
-                )
-                or "/dev/ttyS0"
-            ).strip()
-
-            model["serial"]["sql_pin"] = str(
-                request.form.get(
-                    "serial_sql_pin",
-                )
-                or "CTS"
-            ).strip().upper()
-
-            model["serial"]["sql_set_pins"] = str(
-                request.form.get(
-                    "serial_sql_set_pins",
-                )
-                or "DTR!RTS"
-            ).strip().upper()
-
-            model["hidraw"]["sql_invert"] = (
-                request.form.get(
-                    "hidraw_sql_invert"
-                ) == "yes"
-            )
-
-            model["hidraw"]["ptt_invert"] = (
-                request.form.get(
-                    "hidraw_ptt_invert"
-                ) == "yes"
-            )
-
-            model["gpio"]["sql"]["invert"] = (
-                request.form.get(
-                    "sql_gpio_invert"
-                ) == "yes"
-            )
-
-            model["gpio"]["ptt"]["invert"] = (
-                request.form.get(
-                    "ptt_gpio_invert"
-                ) == "yes"
-            )
-
-            save_node_model(model)
-
-            if (
-                request.form.get("reconfigure")
-                == "1"
-            ):
-                return redirect(
-                    url_for("build_page")
-                )
-
-            return redirect(
-                url_for("ident_page")
-            )
-
-    return render_template(
-        "squelch.html",
-        model=model,
-        supports_gpiod=supports_gpiod,
-        error=error,
-        ctcss_frequencies=CTCSS_FREQUENCIES,
-        version_info=get_version_info(),
-    )
 
 
 @app.route("/ident", methods=["GET", "POST"])
 def ident_page():
     model = load_node_model()
     error = None
-
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if request.values.get("reconfigure") == "1"
+                    else {}
+                ),
+            )
+        )
     model.setdefault("ident", {})
     model["ident"].setdefault("short", {})
     model["ident"].setdefault("long", {})
@@ -4112,6 +1167,18 @@ def cw_page():
     model = load_node_model()
     error = None
 
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if request.values.get("reconfigure") == "1"
+                    else {}
+                ),
+            )
+        )
+
     if "cw" not in model:
         model["cw"] = {
             "amp": -10,
@@ -4149,7 +1216,6 @@ def cw_page():
         "cw.html",
         model=model,
         error=error,
-        is_multiport=is_multiport_build(model),
     )
     
 
@@ -4157,45 +1223,30 @@ def cw_page():
 def courtesy_page():
     model = load_node_model()
     error = None
+    reconfigure = request.values.get("reconfigure") == "1"
 
-    multiport = is_multiport_build(model)
-
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    nodes = model.get("nodes", {})
-
-    has_repeater = (
-        model.get("node", {}).get("type") == "repeater"
-        or any(
-            nodes.get(port_id, {}).get("role") == "repeater"
-            for port_id in enabled_ports
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **({"reconfigure": "1"} if reconfigure else {}),
+            )
         )
-    )
 
     tones = get_installation_tones(model)
 
     if request.method == "POST":
         courtesy_mode = request.form.get(
-            "courtesy_mode",
-            "",
+            "courtesy_mode", ""
         ).strip()
 
-        if has_repeater:
-            idle_mode = request.form.get(
-                "idle_mode",
-                "",
-            ).strip()
+        idle_mode = request.form.get(
+            "idle_mode", ""
+        ).strip()
 
-            closedown_mode = request.form.get(
-                "closedown_mode",
-                "",
-            ).strip()
-        else:
-            idle_mode = "silence"
-            closedown_mode = "none"
+        closedown_mode = request.form.get(
+            "closedown_mode", ""
+        ).strip()
 
         if courtesy_mode not in (
             "none",
@@ -4214,14 +1265,14 @@ def courtesy_page():
         ):
             error = "Please select a valid courtesy tone."
 
-        elif has_repeater and idle_mode not in (
+        elif idle_mode not in (
             "chime",
             "pip",
             "silence",
         ):
             error = "Please select a valid idle tone."
 
-        elif has_repeater and closedown_mode not in (
+        elif closedown_mode not in (
             "none",
             "biboop",
             "va",
@@ -4232,8 +1283,7 @@ def courtesy_page():
             model["tones"] = {
                 "courtesy_mode": courtesy_mode,
                 "courtesy_frequency": tones.get(
-                    "courtesy_frequency",
-                    800,
+                    "courtesy_frequency", 800
                 ),
                 "idle_mode": idle_mode,
                 "closedown_mode": closedown_mode,
@@ -4244,7 +1294,7 @@ def courtesy_page():
 
             save_node_model(model)
 
-            if request.form.get("reconfigure") == "1":
+            if reconfigure:
                 return redirect(url_for("build_page"))
 
             return redirect(url_for("online_control_page"))
@@ -4253,8 +1303,6 @@ def courtesy_page():
         "courtesy.html",
         model=model,
         tones=tones,
-        has_repeater=has_repeater,
-        is_multiport=multiport,
         error=error,
         version_info=get_version_info(),
     )
@@ -4263,90 +1311,64 @@ def courtesy_page():
 @app.route("/online-control", methods=["GET", "POST"])
 def online_control_page():
     model = load_node_model()
-    multiport = is_multiport_build(model)
     reconfigure = request.values.get("reconfigure") == "1"
     error = None
 
-    controls = []
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **({"reconfigure": "1"} if reconfigure else {}),
+            )
+        )
 
-    if multiport:
-        nodes = model.get("nodes", {})
-        enabled_ports = [
-            str(port)
-            for port in model.get("ports", {}).get("enabled", [])
-        ]
+    configuration = model.get("online_control", {})
 
-        if not enabled_ports:
-            return redirect(url_for("hardware_ports_page"))
-
-        if any(port_id not in nodes for port_id in enabled_ports):
-            return redirect(url_for("port_config_page"))
-
-        for port_id in enabled_ports:
-            node = nodes[port_id]
-            configuration = node.get("online_control", {})
-            controls.append({
-                "key": f"port_{port_id}",
-                "label": f"Port {port_id} — {node.get('callsign', '')}",
-                "target": node,
-                "enabled": configuration.get("enabled", False),
-                "command": configuration.get("command", ""),
-            })
-    else:
-        configuration = model.get("online_control", {})
-        controls.append({
-            "key": "single",
-            "label": model.get("node", {}).get("callsign") or "Radio logic",
-            "target": model,
-            "enabled": configuration.get("enabled", False),
-            "command": configuration.get("command", ""),
-        })
+    control = {
+        "key": "single",
+        "label": model.get("node", {}).get("callsign") or "FM repeater",
+        "enabled": configuration.get("enabled", False),
+        "command": configuration.get("command", ""),
+    }
 
     if request.method == "POST":
-        for control in controls:
-            key = control["key"]
-            control["enabled"] = (
-                request.form.get(f"{key}_enabled") == "1"
+        control["enabled"] = (
+            request.form.get("single_enabled") == "1"
+        )
+
+        control["command"] = request.form.get(
+            "single_command", ""
+        ).strip()
+
+        command = control["command"]
+
+        if control["enabled"] and (
+            len(command) != 6
+            or any(
+                character not in "0123456789"
+                for character in command
             )
-            control["command"] = request.form.get(
-                f"{key}_command", ""
-            ).strip()
-
-            command = control["command"]
-
-            if control["enabled"] and (
-                len(command) != 6
-                or any(character not in "0123456789" for character in command)
-            ):
-                if error is None:
-                    error = (
-                        f"{control['label']}: enter exactly six digits "
-                        "for the private command."
-                    )
+        ):
+            error = (
+                "Enter exactly six digits for the private command."
+            )
 
         if error is None:
-            for control in controls:
-                control["target"]["online_control"] = {
-                    "enabled": control["enabled"],
-                    "command": control["command"],
-                }
+            model["online_control"] = {
+                "enabled": control["enabled"],
+                "command": control["command"],
+            }
 
             save_node_model(model)
 
             if reconfigure:
                 return redirect(url_for("build_page"))
 
-            if multiport:
-                return redirect(url_for("port_repeater_page"))
-
-            if model.get("node", {}).get("type") == "repeater":
-                return redirect(url_for("repeater_page"))
-
-            return redirect(url_for("modules_page"))
+            return redirect(url_for("repeater_page"))
 
     return render_template(
         "online_control.html",
-        controls=controls,
+        controls=[control],
         reconfigure=reconfigure,
         error=error,
         version_info=get_version_info(),
@@ -4357,6 +1379,15 @@ def online_control_page():
 def repeater_page():
     model = load_node_model()
     error = None
+    reconfigure = request.values.get("reconfigure") == "1"
+
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **({"reconfigure": "1"} if reconfigure else {}),
+            )
+        )
 
     if "repeater" not in model:
         model["repeater"] = {
@@ -4390,7 +1421,7 @@ def repeater_page():
                 model["repeater"] = repeater
 
                 save_node_model(model)
-                if request.form.get("reconfigure") == "1":
+                if reconfigure:
                     return redirect(url_for("build_page"))
                 return redirect(url_for("modules_page"))
 
@@ -4398,6 +1429,7 @@ def repeater_page():
         "repeater.html",
         model=model,
         error=error,
+        reconfigure=reconfigure,
     )
     
 
@@ -4409,19 +1441,14 @@ def modules_page():
     reconfigure = (
         request.values.get("reconfigure") == "1"
     )
-    if is_multiport_build(model):
-        route_arguments = {}
 
-        if reconfigure:
-            route_arguments["reconfigure"] = "1"
-
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
         return redirect(
             url_for(
-                "port_modules_page",
-                **route_arguments,
+                "operating_modes_page",
+                **({"reconfigure": "1"} if reconfigure else {}),
             )
         )
-
 
     if request.method == "POST":
 
@@ -4503,6 +1530,30 @@ def echolink_page():
         "build",
     }:
         return_to = ""
+
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if return_to == "build"
+                    else {}
+                ),
+            )
+        )
+
+    if not model.get("echolink", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "modules_page",
+                **(
+                    {"reconfigure": "1"}
+                    if return_to == "build"
+                    else {}
+                ),
+            )
+        )
 
     location_text = str(
         model.get(
@@ -4605,8 +1656,32 @@ def metar_default_page():
     if return_to not in {
         "",
         "build",
-        "port_ident",
     }:
+        return_to = ""
+
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if return_to == "build"
+                    else {}
+                ),
+            )
+        )
+
+    if not model.get("metar", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "modules_page",
+                **(
+                    {"reconfigure": "1"}
+                    if return_to == "build"
+                    else {}
+                ),
+            )
+        )
         return_to = ""
     if "metar" not in model:
         model["metar"] = {}
@@ -4663,9 +1738,32 @@ def metar_airports_page():
     if return_to not in {
         "",
         "build",
-        "port_ident",
     }:
         return_to = ""
+
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if return_to == "build"
+                    else {}
+                ),
+            )
+        )
+
+    if not model.get("metar", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "modules_page",
+                **(
+                    {"reconfigure": "1"}
+                    if return_to == "build"
+                    else {}
+                ),
+            )
+        )
     region = model["metar"].get("region", "ukwide")
     airports = METAR_REGIONS.get(region, {})
 
@@ -4676,17 +1774,26 @@ def metar_airports_page():
 
         if len(selected_airports) > 6:
             error = "Please select no more than 6 additional airports."
+
+        elif any(
+            airport not in airports
+            for airport in selected_airports
+        ):
+            error = "One or more selected airports are invalid for this region."
+
+        elif len(selected_airports) != len(set(selected_airports)):
+            error = "Duplicate airports are not permitted."
+        elif startdefault in selected_airports:
+            error = (
+                "The default airport cannot also be selected "
+                "as an additional airport."
+            )
         else:
             model["metar"]["airports"] = selected_airports
             save_node_model(model)
 
             if return_to == "build":
                 return redirect(url_for("build_page"))
-
-            if return_to == "port_ident":
-                return redirect(
-                    url_for("port_ident_page")
-                )
 
             return redirect(url_for("reflector_page"))
     return render_template(
@@ -4738,7 +1845,6 @@ def reflector_page():
     error = None
 
     reflector = model.setdefault("reflector", {})
-    multiport = is_multiport_build(model)
 
     valid_routes = {
         "none",
@@ -4805,23 +1911,11 @@ def reflector_page():
                 )
             )
 
-    primary_port_id = None
-
-    if multiport:
-        primary_port_id = str(
-            model.get("installation", {}).get(
-                "primary_port_id"
-            )
-            or ""
-        )
-
     return render_template(
         "reflector.html",
         model=model,
         selected_route=selected_route,
-        primary_callsign=get_primary_callsign(model),
-        primary_port_id=primary_port_id,
-        is_multiport=multiport,
+        primary_callsign=model.get("node", {}).get("callsign"),
         error=error,
         version_info=get_version_info(),
     )
@@ -4831,7 +1925,17 @@ def reflector_page():
 def reflector_federation_page():
     model = load_node_model()
     error = None
-
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if request.values.get("reconfigure") == "1"
+                    else {}
+                ),
+            )
+        )
     reflector = model.setdefault("reflector", {})
     federation = reflector.setdefault("federation", {})
 
@@ -4888,7 +1992,7 @@ def reflector_federation_page():
         reflectors=FEDERATION_REFLECTORS,
         federation=federation,
         selected_network_id=selected_network_id,
-        primary_callsign=get_primary_callsign(model),
+        primary_callsign=model.get("node", {}).get("callsign"),
         error=error,
         version_info=get_version_info(),
     )
@@ -4898,7 +2002,17 @@ def reflector_federation_page():
 def reflector_v2_page():
     model = load_node_model()
     error = None
-
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if request.values.get("reconfigure") == "1"
+                    else {}
+                ),
+            )
+        )
     reflector = model.setdefault("reflector", {})
     v2 = reflector.setdefault("v2", {})
 
@@ -4967,7 +2081,7 @@ def reflector_v2_page():
         "reflector_v2.html",
         model=model,
         v2=v2,
-        primary_callsign=get_primary_callsign(model),
+        primary_callsign=model.get("node", {}).get("callsign"),
         error=error,
         version_info=get_version_info(),
     )
@@ -4977,7 +2091,17 @@ def reflector_v2_page():
 def reflector_v3_page():
     model = load_node_model()
     error = None
-
+    if not model.get("mmdvm", {}).get("fm", {}).get("enabled", False):
+        return redirect(
+            url_for(
+                "operating_modes_page",
+                **(
+                    {"reconfigure": "1"}
+                    if request.values.get("reconfigure") == "1"
+                    else {}
+                ),
+            )
+        )
     reflector = model.setdefault("reflector", {})
     v3 = reflector.setdefault("v3", {})
     subject = v3.setdefault("subject", {})
@@ -5120,7 +2244,7 @@ def reflector_v3_page():
         model=model,
         v3=v3,
         subject=subject,
-        primary_callsign=get_primary_callsign(model),
+        primary_callsign=model.get("node", {}).get("callsign"),
         error=error,
         version_info=get_version_info(),
     )
@@ -5195,6 +2319,25 @@ def get_aprs_server_suggestion(model):
 def node_info_page():
 
     model = load_node_model()
+    mmdvm = model.get("mmdvm", {})
+
+    rx_frequency_mhz = frequency_to_mhz(
+        mmdvm.get("rx_frequency")
+    )
+
+    tx_frequency_mhz = frequency_to_mhz(
+        mmdvm.get("tx_frequency")
+    )
+    offset_khz = calculate_repeater_offset_khz(
+        mmdvm.get("rx_frequency"),
+        mmdvm.get("tx_frequency"),
+    )
+
+    repeater_offset_mhz = (
+        format(offset_khz / 1000, "+.4f")
+        if offset_khz is not None
+        else ""
+    )
 
     if "node_info" not in model:
         model["node_info"] = {}
@@ -5213,7 +2356,6 @@ def node_info_page():
     aprs_server_suggestion = get_aprs_server_suggestion(
         model
     )
-    primary_port_id = get_primary_port_id(model)
 
     errors = []
 
@@ -5230,18 +2372,12 @@ def node_info_page():
             )
         )
 
-        validation_errors = validate_node_information(
-            node_info,
-            location_info,
-        )
+        validation_errors = validate_node_information(model)
 
         if validation_errors:
             errors = validation_errors
         else:
             save_node_model(model)
-
-            if is_multiport_build(model):
-                return redirect(url_for("topology_page"))
 
             return redirect(url_for("review_page"))
 
@@ -5251,7 +2387,10 @@ def node_info_page():
         location_info=location_info,
         echolink_enabled=echolink_enabled,
         aprs_server_suggestion=aprs_server_suggestion,
-        primary_port_id=primary_port_id,
+        rx_frequency_mhz=rx_frequency_mhz,
+        tx_frequency_mhz=tx_frequency_mhz,
+        repeater_offset_mhz=repeater_offset_mhz,
+        version_info=get_version_info(),
         errors=errors,
     )
 
@@ -5298,13 +2437,15 @@ def update_node_information_from_form(model, form):
         form.get("long_dms") or ""
     ).strip().upper()
 
-    node_info["rx_freq"] = str(
-        form.get("rx_freq") or ""
-    ).strip()
+    mmdvm = model.get("mmdvm", {})
 
-    node_info["tx_freq"] = str(
-        form.get("tx_freq") or ""
-    ).strip()
+    node_info["rx_freq"] = frequency_to_mhz(
+        mmdvm.get("rx_frequency")
+    )
+
+    node_info["tx_freq"] = frequency_to_mhz(
+        mmdvm.get("tx_frequency")
+    )
 
     node_info["tx_power"] = str(
         form.get("tx_power") or ""
@@ -5317,6 +2458,19 @@ def update_node_information_from_form(model, form):
     node_info["antenna_height"] = str(
         form.get("antenna_height") or ""
     ).strip()
+
+    node_info["antenna_gain"] = str(
+        form.get("antenna_gain") or ""
+    ).strip()
+
+    antenna_height_unit = str(
+        form.get("antenna_height_unit") or "m"
+    ).strip().lower()
+
+    if antenna_height_unit not in ("m", "feet"):
+        antenna_height_unit = "m"
+
+    node_info["antenna_height_unit"] = antenna_height_unit
 
     node_info["antenna_direction"] = str(
         form.get("antenna_direction") or ""
@@ -5346,6 +2500,8 @@ def update_location_information_from_form(model, form):
     location_info["enabled"] = (
         form.get("location_info_enabled") == "yes"
     )
+    if not location_info["enabled"]:
+        return location_info
 
     location_info["aprs_server_list"] = str(
         form.get("aprs_server_list") or ""
@@ -5365,46 +2521,18 @@ def update_location_information_from_form(model, form):
         or "aprs.echolink.org:5199"
     ).strip()
 
-    offset_selection = str(
-        form.get("tx_offset_khz") or "0"
-    ).strip()
+    mmdvm = model.get("mmdvm", {})
 
-    if offset_selection == "custom":
-        offset_value = str(
-            form.get("custom_tx_offset_khz") or ""
-        ).strip()
-    else:
-        offset_value = offset_selection
+    offset_khz = calculate_repeater_offset_khz(
+        mmdvm.get("rx_frequency"),
+        mmdvm.get("tx_frequency"),
+    )
 
-    try:
-        numeric_offset = float(offset_value)
-
-        if numeric_offset.is_integer():
-            location_info["tx_offset_khz"] = int(
-                numeric_offset
-            )
-        else:
-            location_info["tx_offset_khz"] = offset_value
-
-    except (TypeError, ValueError):
-        location_info["tx_offset_khz"] = offset_value
+    location_info["tx_offset_khz"] = (
+        int(offset_khz) if offset_khz is not None else None
+    )
 
     location_info["narrow"] = True
-
-    location_info["antenna_gain"] = str(
-        form.get("antenna_gain") or ""
-    ).strip()
-
-    antenna_height_unit = str(
-        form.get("antenna_height_unit") or "m"
-    ).strip().lower()
-
-    if antenna_height_unit not in ("m", "feet"):
-        antenna_height_unit = "m"
-
-    location_info["antenna_height_unit"] = (
-        antenna_height_unit
-    )
 
     beacon_interval = str(
         form.get("beacon_interval") or "10"
@@ -5449,6 +2577,27 @@ def node_info_edit_page():
 
     model = load_node_model()
 
+    mmdvm = model.get("mmdvm", {})
+
+    rx_frequency_mhz = frequency_to_mhz(
+        mmdvm.get("rx_frequency")
+    )
+
+    tx_frequency_mhz = frequency_to_mhz(
+        mmdvm.get("tx_frequency")
+    )
+
+    offset_khz = calculate_repeater_offset_khz(
+        mmdvm.get("rx_frequency"),
+        mmdvm.get("tx_frequency"),
+    )
+
+    repeater_offset_mhz = (
+        format(offset_khz / 1000, "+.4f")
+        if offset_khz is not None
+        else ""
+    )
+
     if "node_info" not in model:
         model["node_info"] = {}
 
@@ -5467,8 +2616,6 @@ def node_info_edit_page():
         model
     )
 
-    primary_port_id = get_primary_port_id(model)
-
     errors = []
 
     if request.method == "POST":
@@ -5485,10 +2632,7 @@ def node_info_edit_page():
             )
         )
 
-        validation_errors = validate_node_information(
-            node_info,
-            location_info,
-        )
+        validation_errors = validate_node_information(model)
 
         if validation_errors:
             errors = validation_errors
@@ -5498,23 +2642,12 @@ def node_info_edit_page():
             if reconfigure:
                 return redirect(url_for("build_page"))
 
-            result = build_svxlink_configuration(
-                model,
-                restart=True,
-            )
-
-            if not result.get("success"):
-                errors = [
-                    "Node information was saved, but the SvxLink "
-                    "configuration rebuild or restart failed."
-                ]
-            else:
-                return redirect(
-                    url_for(
-                        "node_info_edit_page",
-                        saved="1",
-                    )
+            return redirect(
+                url_for(
+                    "node_info_edit_page",
+                    saved="1",
                 )
+            )
 
     return render_template(
         "node_info_edit.html",
@@ -5522,10 +2655,13 @@ def node_info_edit_page():
         location_info=location_info,
         echolink_enabled=echolink_enabled,
         aprs_server_suggestion=aprs_server_suggestion,
-        errors=errors,
+        version_info=get_version_info(),
         reconfigure=reconfigure,
         saved=saved,
-        primary_port_id=primary_port_id,
+        rx_frequency_mhz=rx_frequency_mhz,
+        tx_frequency_mhz=tx_frequency_mhz,
+        repeater_offset_mhz=repeater_offset_mhz,
+        errors=errors,
     )
 
 
@@ -5561,17 +2697,11 @@ def review_page():
         return redirect(url_for("build_page"))
 
     reflector = model.get("reflector", {})
+
     reflector_operational = reflector.get(
         "operational",
         {},
     )
-    topology = model.get("topology", {})
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
-
-    is_multi_port = is_multiport_build(model)
 
     return render_template(
         "review.html",
@@ -5579,20 +2709,12 @@ def review_page():
         validation_errors=validation_errors,
         platform_errors=platform_errors,
         review_allowed=review_allowed,
-        is_multi_port=is_multi_port,
-        enabled_ports=enabled_ports,
-        nodes=model.get("nodes", {}),
-        primary_port_id=get_primary_port_id(model),
-        primary_callsign=get_primary_callsign(model),
+        primary_callsign=model.get("node", {}).get("callsign"),
         reflector=reflector,
         reflector_operational=reflector_operational,
-        topology=topology,
         tones=get_installation_tones(model),
         location_info=model.get("location_info", {}),
-        node_information_errors=validate_node_information(
-            model.get("node_info", {}),
-            model.get("location_info", {}),
-        ),
+        node_information_errors=validate_node_information(model),
         version_info=get_version_info(),
     )
 
@@ -6424,260 +3546,6 @@ def macros_page():
     )
 
 
-@app.route(
-    "/ctcss-talkgroups",
-    methods=["GET", "POST"],
-)
-def ctcss_talkgroups_page():
-
-    if not session.get("authorised"):
-        return redirect(
-            url_for(
-                "authorise_page",
-                next=request.path,
-            )
-        )
-
-    model = load_node_model()
-    multiport = is_multiport_build(model)
-    eligible_ports = []
-    selected_port = None
-    logic_label = ""
-    target = None
-    squelch = {}
-    errors = []
-    saved = request.args.get("saved") == "1"
-
-    empty_configuration = {
-        "enabled": False,
-        "delay_ms": 0,
-        "mappings": [],
-    }
-
-    configuration = empty_configuration.copy()
-
-    if multiport:
-        nodes = model.get("nodes", {})
-        enabled_ports = [
-            str(port)
-            for port in model.get(
-                "ports",
-                {},
-            ).get("enabled", [])
-        ]
-
-        for port_id in enabled_ports:
-            node = nodes.get(port_id, {})
-
-            if ctcss_talkgroup_selection_available(
-                node.get("squelch", {})
-            ):
-                eligible_ports.append({
-                    "id": port_id,
-                    "label": (
-                        node.get("name")
-                        or f"Port {port_id}"
-                    ),
-                })
-
-        requested_port = str(
-            request.args.get("port") or ""
-        ).strip()
-
-        eligible_ids = [
-            port["id"]
-            for port in eligible_ports
-        ]
-
-        if requested_port in eligible_ids:
-            selected_port = requested_port
-        elif eligible_ids:
-            selected_port = eligible_ids[0]
-
-        if selected_port is not None:
-            target = nodes.get(selected_port, {})
-            squelch = target.get("squelch", {})
-            configuration = target.get(
-                "ctcss_to_tg",
-                empty_configuration,
-            )
-            logic_label = (
-                target.get("name")
-                or f"Port {selected_port}"
-            )
-
-    else:
-        squelch = model.get("squelch", {})
-
-        if ctcss_talkgroup_selection_available(
-            squelch
-        ):
-            target = model
-            configuration = model.get(
-                "ctcss_to_tg",
-                empty_configuration,
-            )
-            logic_label = (
-                model.get("node", {}).get("type")
-                or "single-port"
-            ).title()
-
-    if not isinstance(configuration, dict):
-        configuration = empty_configuration.copy()
-
-    mappings = configuration.get(
-        "mappings",
-        [],
-    )
-
-    if not isinstance(mappings, list):
-        mappings = []
-
-    if request.method == "POST":
-        if target is None:
-            errors.append(
-                "No eligible radio logic is available for "
-                "local RF CTCSS TalkGroup selection."
-            )
-        else:
-            enabled = (
-                request.form.get("enabled") == "yes"
-            )
-
-            delay_text = str(
-                request.form.get("delay_ms") or ""
-            ).strip()
-
-            try:
-                delay_ms = int(delay_text)
-            except ValueError:
-                delay_ms = delay_text
-
-            submitted_mappings = []
-            mapping_indices = sorted({
-                int(field_name[5:])
-                for field_name in request.form
-                if (
-                    field_name.startswith("tone_")
-                    and field_name[5:].isdigit()
-                )
-            })
-
-            for index in mapping_indices:
-                tone_text = str(
-                    request.form.get(
-                        f"tone_{index}"
-                    ) or ""
-                ).strip()
-
-                talkgroup_text = str(
-                    request.form.get(
-                        f"talkgroup_{index}"
-                    ) or ""
-                ).strip()
-
-                if not tone_text and not talkgroup_text:
-                    continue
-
-                tone = normalise_ctcss_tone(
-                    tone_text
-                )
-
-                if not tone:
-                    errors.append(
-                        f"Row {index + 1}: select a valid "
-                        "CTCSS tone."
-                    )
-                    tone = tone_text
-
-                if (
-                    talkgroup_text.isdigit()
-                    and int(talkgroup_text) > 0
-                ):
-                    talkgroup = str(
-                        int(talkgroup_text)
-                    )
-                else:
-                    talkgroup = talkgroup_text
-
-                submitted_mappings.append({
-                    "tone": tone,
-                    "talkgroup": talkgroup,
-                })
-
-            configuration = {
-                "enabled": enabled,
-                "delay_ms": delay_ms,
-                "mappings": submitted_mappings,
-            }
-            mappings = submitted_mappings
-
-            errors.extend(
-                validate_ctcss_talkgroup_configuration(
-                    configuration,
-                    squelch,
-                    label=(
-                        f"{logic_label} CTCSS TalkGroup "
-                        "selection"
-                    ),
-                )
-            )
-
-            if not errors:
-                target["ctcss_to_tg"] = configuration
-
-                if multiport:
-                    nodes[selected_port] = target
-                    model["nodes"] = nodes
-                else:
-                    model["ctcss_to_tg"] = (
-                        configuration
-                    )
-
-                save_node_model(model)
-
-                result = build_svxlink_configuration(
-                    model,
-                    restart=True,
-                )
-
-                if result.get("success"):
-                    redirect_arguments = {
-                        "saved": "1",
-                    }
-
-                    if selected_port is not None:
-                        redirect_arguments["port"] = (
-                            selected_port
-                        )
-
-                    return redirect(
-                        url_for(
-                            "ctcss_talkgroups_page",
-                            **redirect_arguments,
-                        )
-                    )
-
-                errors.append(
-                    "The mappings were saved, but the "
-                    "SvxLink rebuild or restart failed."
-                )
-
-    return render_template(
-        "ctcss_talkgroups.html",
-        model=model,
-        multiport=multiport,
-        eligible_ports=eligible_ports,
-        selected_port=selected_port,
-        logic_label=logic_label,
-        configuration=configuration,
-        mappings=mappings,
-        ctcss_tones=CTCSS_TONES,
-        errors=errors,
-        saved=saved,
-    )
-
-
 def normalise_monitor_talkgroup(value):
     """
     Validate and normalize one Monitoring TalkGroup entry.
@@ -7345,225 +4213,218 @@ def maintenance_page():
 
 @app.route("/reconfigure", methods=["GET", "POST"])
 def reconfigure_page():
+
     model = load_node_model()
 
-    hardware = model.get("hardware", {})
-    nodes = model.get("nodes", {})
+    reconfigure_targets = []
 
-    enabled_ports = [
-        str(port)
-        for port in model.get("ports", {}).get("enabled", [])
-    ]
+    def add_target(category, target_id, label, route, description):
 
-    if not enabled_ports:
-        enabled_ports = ["1"]
-
-    is_multi_port = (
-        hardware.get("family") == "ics"
-        or len(enabled_ports) > 1
-    )
-
-    reconfigure_targets = [
-        {
-            "id": "environment",
-            "label": "Region and regional settings",
-            "route": "environment_page",
-            "description": "Change the installation's region and regional defaults.",
-        },
-        {
-            "id": "timezone",
-            "label": "Local timezone",
-            "route": "timezone_page",
-            "description": "Change the timezone used by the installation.",
-        },
-        {
-            "id": "modules",
-            "label": "EchoLink and Airport MetarInfo",
-            "route": "modules_page",
-            "description": (
-            "Enable or disable EchoLink and airport METAR reports. "
-            "For multiport installations, choose which ports use them."
-            ),
-        },
-        {
-            "id": "reflector",
-            "label": "Reflector Connection",
-            "route": "reflector_page",
-            "description": (
-                "Change the reflector server route and "
-                "connection protocols, and authentication settings."
-            ),
-        },
-        {
-            "id": "node_info",
-            "label": "Published station information",
-            "route": "node_info_edit_page",
-            "description": (
-                "Change published node details, location "
-                "and APRS reporting settings."
-            ),
-        },
-    ]
-
-    if is_multi_port:
-        reconfigure_targets.extend([
-            {
-                "id": "hardware_ports",
-                "label": "Enable or disable radio ports",
-                "route": "hardware_ports_page",
-                "description": "Change which physical radio ports the installation uses.",
-            },
-            {
-                "id": "port_roles",
-                "label": "Simplex or Repeater operation",
-                "route": "port_roles_page",
-                "description": "Choose how each enabled radio port operates.",
-            },
-            {
-                "id": "port_config",
-                "label": "Radio Port Identity and audio settings",
-                "route": "port_config_page",
-                "description": "Choose a port to change its callsign, name, "
-                "transmit delay or audio emphasis settings.",
-            },
-            {
-                "id": "port_ident",
-                "label": "Per-port identification and announcements",
-                "route": "port_ident_page",
-                "description": (
-                    "Change identification settings and upload short "
-                    "or long announcement audio for each enabled port."
-                ),
-            },
-            {
-                "id": "port_squelch",
-                "label": "Receiver squelch / COS",
-                "route": "port_squelch_page",
-                "description": (
-                    "Choose a port to change receiver signal detection, "
-                    "COS polarity, PTT Polarity "
-                    "or CTCSS settings."
-                ),
-            },
-            {
-                "id": "installation_identity",
-                "label": "Primary port and Installation Callsign",
-                "route": "installation_identity_page",
-                "description": (
-                    "Choose the port whose callsign identifies "
-                    "the complete installation."
-                ),
-            },
-            {
-                "id": "topology",
-                "label": "Connections between ports and reflector",
-                "route": "topology_page",
-                "description": (
-                    "Choose which ports connect to the reflector, "
-                    "link locally, or operate independently."
-                ),
-            },
-            {
-                "id": "port_final_review",
-                "label": "Review all radio ports",
-                "route": "port_final_review_page",
-                "description": "Review the complete port model configuration "
-                "before applying saved settings.",
-            },
-        ])
-
-    else:
-        reconfigure_targets.extend([
-            {
-                "id": "node",
-                "label": "Node Details",
-                "route": "node_page",
-                "description": "Change callsign, node type, location, and related node identity settings.",
-            },
-            {
-                "id": "interface",
-                "label": "Radio Interface",
-                "route": "interface_page",
-                "description": "Change radio interface settings.",
-            },
-            {
-                "id": "squelch",
-                "label": "Squelch / COS",
-                "route": "squelch_page",
-                "description": (
-                    "Change squelch, COS polarity, PTT polarity, "
-                    "or CTCSS settings."
-                ),
-            },
-            {
-                "id": "ident",
-                "label": "Ident",
-                "route": "ident_page",
-                "description": "Change ident settings.",
-            },
-            {
-                "id": "cw",
-                "label": "CW Settings",
-                "route": "cw_page",
-                "description": "Change CW pitch, speed, and level settings.",
-            },
-        ])
-
-        if model.get("node", {}).get("type") == "repeater":
-            reconfigure_targets.append({
-                "id": "repeater",
-                "label": "Repeater Settings",
-                "route": "repeater_page",
-                "description": "Change repeater timing and behaviour settings.",
-            })
+        if route not in app.view_functions:
+            return
 
         reconfigure_targets.append({
-            "id": "review",
-            "label": "Review Configuration",
-            "route": "review_page",
-            "description": "Review the current model before rebuilding.",
+            "category": category,
+            "id": target_id,
+            "label": label,
+            "route": route,
+            "description": description,
         })
-    reconfigure_targets.append({
-        "id": "online_control",
-        "label": "DTMF online/offline control",
-        "route": "online_control_page",
-        "description": (
-        "Set the private DTMF command used to take each radio logic "
-        "offline or bring it online."
-        ),
-    })
-    reconfigure_targets.append({
-        "id": "tones",
-        "label": "Shared courtesy and repeater tones",
-        "route": "courtesy_page",
-        "description": (
-            "Change courtesy tones across the installation, "
-            "and idle and closedown tones for repeater ports."
-        ),
-    })
-    reconfigure_targets.extend([
-        {
-            "id": "build",
-            "label": "Apply saved settings",
-            "route": "build_page",
-            "description": "Rebuild the SvxLink configuration using the saved settings.",
-        },
-        {
-            "id": "full_reset",
-            "label": "Reset and start setup again",
-            "route": "reconfigure_reset_page",
-            "description": "Archive the current configuration and restart the setup wizard.",
-        },
-    ])
+
+    # Installation settings
+
+    add_target(
+        "Installation",
+        "environment",
+        "Region and regional settings",
+        "environment_page",
+        "Change the installation's regional defaults.",
+    )
+
+    add_target(
+        "Installation",
+        "timezone",
+        "Local timezone",
+        "timezone_page",
+        "Change the installation's timezone.",
+    )
+
+    add_target(
+        "Installation",
+        "node",
+        "Station identity",
+        "node_page",
+        "Change the repeater callsign.",
+    )
+
+    add_target(
+        "Installation",
+        "operating_modes",
+        "Operating modes",
+        "operating_modes_page",
+        "Select the operating modes supported by the repeater.",
+    )
+
+    # MMDVM modem settings
+
+    add_target(
+        "MMDVM Modem",
+        "modem",
+        "Modem board",
+        "modem_page",
+        "Change the selected MMDVM modem profile.",
+    )
+
+    add_target(
+        "MMDVM Modem",
+        "modem_serial",
+        "Modem serial connection",
+        "modem_serial_page",
+        "Change the serial device and communication speed.",
+    )
+
+    add_target(
+        "MMDVM Modem",
+        "modem_radio",
+        "Radio parameters",
+        "modem_radio_page",
+        "Change frequencies, polarity, timing and modem levels.",
+    )
+
+    # FM and SvxLink configuration
+
+    if model.get("mmdvm", {}).get("fm", {}).get("enabled"):
+
+        add_target(
+            "FM / SvxLink",
+            "mmdvm_fm",
+            "FM radio parameters",
+            "mmdvm_fm_page",
+            "Change FM access, CTCSS and audio parameters.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "svxbridge",
+            "SVXBridge connection",
+            "svxbridge_page",
+            "Change UDP connections, audio gains and PTY signalling.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "ident",
+            "Repeater identification",
+            "ident_page",
+            "Change FM identification and announcements.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "cw",
+            "CW settings",
+            "cw_page",
+            "Change CW pitch, speed and level.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "tones",
+            "Courtesy and repeater tones",
+            "courtesy_page",
+            "Change courtesy, idle and closedown tones.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "repeater",
+            "Repeater behaviour",
+            "repeater_page",
+            "Change repeater timing and overlong speech warnings.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "online_control",
+            "DTMF online/offline control",
+            "online_control_page",
+            "Change the private FM repeater control command.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "modules",
+            "EchoLink and METAR",
+            "modules_page",
+            "Configure optional SvxLink modules.",
+        )
+
+        add_target(
+            "FM / SvxLink",
+            "reflector",
+            "SvxLink reflector connection",
+            "reflector_page",
+            "Change reflector protocol, server and authentication.",
+        )
+
+    # Digital mode configuration targets will be added
+    # through operating_mode_service as each mode is completed.
+
+    # Station publication
+
+    add_target(
+        "Station Publication",
+        "node_info",
+        "Published station information",
+        "node_info_edit_page",
+        "Change station details, location and publication settings.",
+    )
+
+    # Configuration management
+
+    add_target(
+        "Configuration Management",
+        "review",
+        "Review configuration",
+        "review_page",
+        "Review the current saved configuration.",
+    )
+
+    add_target(
+        "Configuration Management",
+        "build",
+        "Apply saved settings",
+        "build_page",
+        "Build and apply the saved repeater configuration.",
+    )
+
+    add_target(
+        "Configuration Management",
+        "full_reset",
+        "Reset and start setup again",
+        "reconfigure_reset_page",
+        "Archive the configuration and restart the setup wizard.",
+    )
+
+    error = None
 
     if request.method == "POST":
+
         target_id = request.form.get("target", "").strip()
 
         for target in reconfigure_targets:
-            if target["id"] == target_id:
-                route_args = dict(target.get("route_args", {}))
 
-                if target["id"] not in ("build", "full_reset"):
+            if target["id"] == target_id:
+
+                route_args = dict(
+                    target.get("route_args", {})
+                )
+
+                if target_id not in (
+                    "review",
+                    "build",
+                    "full_reset",
+                ):
                     route_args["reconfigure"] = "1"
 
                 return redirect(
@@ -7573,21 +4434,12 @@ def reconfigure_page():
                     )
                 )
 
-        return render_template(
-            "reconfigure.html",
-            reconfigure_targets=reconfigure_targets,
-            is_multi_port=is_multi_port,
-            enabled_ports=enabled_ports,
-            error="Please select a valid reconfiguration option.",
-            version_info=get_version_info(),
-        )
+        error = "Please select a valid reconfiguration option."
 
     return render_template(
         "reconfigure.html",
         reconfigure_targets=reconfigure_targets,
-        is_multi_port=is_multi_port,
-        enabled_ports=enabled_ports,
-        error=None,
+        error=error,
         version_info=get_version_info(),
     )
 

@@ -13,7 +13,7 @@
             <img class="page-icon" src="{{ url_for('static', filename='svxlink.ico') }}" alt="SvxLink icon">
             <div class="page-heading">
                 <h1>Platform Detection</h1>
-                <p>The dashboard has detected the hardware profile for this installation.</p>
+                <p>The dashboard has detected the hardware profile for this MMDVM Repeaterinstallation.</p>
             </div>
         </div>
 
@@ -30,9 +30,9 @@
             <p class="success">This platform is supported.</p>
         {% endif %}
 
-        <form action="/platform" method="post">
+        <form action="{{ url_for('platform_page') }}" method="post">
             <div class="button-row">
-                <a class="button-secondary" href="/start">Back</a>
+                <a class="button-secondary" href="{{ url_for('start') }}">Back</a>
                 <button class="button-primary" type="submit" {% if not model.platform.supported %}disabled{% endif %}>
                     Continue
                 </button>

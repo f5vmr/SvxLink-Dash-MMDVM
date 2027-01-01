@@ -69,7 +69,7 @@
 
             <div class="button-row">
                 <a class="button-secondary"
-                   href="{% if return_to == 'build' %}{{ url_for('port_modules_page', reconfigure='1') }}{% elif return_to == 'port_ident' %}{{ url_for('port_modules_page') }}{% else %}{{ url_for('modules_page') }}{% endif %}">
+                   href="{% if model.echolink.enabled %}{{ url_for('echolink_page', return_to=return_to) if return_to else url_for('echolink_page') }}{% elif return_to == 'build' %}{{ url_for('modules_page', reconfigure='1') }}{% else %}{{ url_for('modules_page') }}{% endif %}">
                     Back
                 </a>
 

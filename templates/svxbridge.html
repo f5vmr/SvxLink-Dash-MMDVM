@@ -1,0 +1,238 @@
+
+<!DOCTYPE html>
+<html lang="en" class="light-theme">
+<head>
+    <meta charset="UTF-8">
+    <title>SVXBridge Configuration</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='site.css') }}">
+
+    <link rel="icon"
+          href="{{ url_for('static', filename='svxlink.ico') }}">
+</head>
+<body>
+<main class="page">
+    <section class="card">
+
+        <div class="page-header">
+            <img class="page-icon"
+                 src="{{ url_for('static', filename='svxlink.ico') }}"
+                 alt="SvxLink icon">
+
+            <div class="page-heading">
+                <h1>SVXBridge Configuration</h1>
+
+                <p>Configure the FM communications interface
+                   between MMDVMHost and SvxLink.</p>
+            </div>
+        </div>
+
+        {% for error in errors %}
+            <p class="error">{{ error }}</p>
+        {% endfor %}
+
+        <div class="status-box">
+            <strong>Callsign:</strong>
+            {{ model.node.callsign }}<br>
+
+            <strong>FM operation:</strong> Enabled<br>
+
+            <strong>Communications:</strong> Local UDP<br>
+
+            <strong>Radio control:</strong> PTT / SQL pseudo-terminals
+        </div>
+
+        <form action="{{ url_for('svxbridge_page') }}"
+              method="post">
+
+            {% if request.values.get('reconfigure') == '1' %}
+                <input type="hidden"
+                       name="reconfigure"
+                       value="1">
+            {% endif %}
+
+            {% for section, interfaces in [
+                ('MMDVMHost interface', [
+                    ('mmdvm_address', 'mmdvm_port'),
+                    ('local_address', 'local_port')
+                ]),
+                ('SvxLink interface', [
+                    ('svxlink_address', 'svxlink_port'),
+                    ('local_svxlink_address', 'local_svxlink_port')
+                ])
+            ] %}
+
+                <div class="form-section">
+
+                    <div class="label">{{ section }}</div>
+
+                    {% for address_field, port_field in interfaces %}
+
+                        <div class="field-group">
+
+                            <label class="label"
+                                   for="{{ address_field }}">
+                                {{ bridge_address_fields[address_field] }}
+                            </label>
+
+                            <input class="input-field"
+                                   type="text"
+                                   id="{{ address_field }}"
+                                   name="{{ address_field }}"
+                                   value="{{ values.get(address_field, '') }}"
+                                   placeholder="127.0.0.1"
+                                   autocomplete="off"
+                                   required>
+
+                        </div>
+
+                        <div class="field-group">
+
+                            <label class="label"
+                                   for="{{ port_field }}">
+                                {{ bridge_port_fields[port_field] }}
+                            </label>
+
+                            <input class="input-field"
+                                   type="number"
+                                   id="{{ port_field }}"
+                                   name="{{ port_field }}"
+                                   value="{{ values.get(port_field, '') }}"
+                                   min="1"
+                                   max="65535"
+                                   step="1"
+                                   required>
+
+                        </div>
+
+                    {% endfor %}
+
+                </div>
+
+            {% endfor %}
+
+            <div class="note">
+                MMDVMHost, SVXBridge and SvxLink communicate
+                locally using UDP.
+
+                The corresponding service configurations
+                will be generated automatically from these
+                settings.
+            </div>
+
+            <div class="form-section">
+
+                <div class="label">Bridge audio levels</div>
+
+                {% for field, settings in bridge_gain_fields.items() %}
+
+                    {% set minimum, maximum, label = settings %}
+
+                    <div class="field-group">
+
+                        <label class="label" for="{{ field }}">
+                            {{ label }} (%)
+                        </label>
+
+                        <input class="input-field"
+                               type="number"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="{{ values.get(field, '') }}"
+                               min="{{ minimum }}"
+                               max="{{ maximum }}"
+                               step="1"
+                               required>
+
+                    </div>
+
+                {% endfor %}
+
+                <div class="note">
+                    An audio gain of 100% represents unity gain.
+
+                    Adjust these levels only when required
+                    to maintain the correct audio levels
+                    between MMDVMHost and SvxLink.
+                </div>
+
+            </div>
+
+            <div class="form-section">
+
+                <div class="label">Radio control interfaces</div>
+
+                {% for field, label in bridge_pty_fields.items() %}
+
+                    <div class="field-group">
+
+                        <label class="label" for="{{ field }}">
+                            {{ label }}
+                        </label>
+
+                        <input class="input-field"
+                               type="text"
+                               id="{{ field }}"
+                               name="{{ field }}"
+                               value="{{ values.get(field, '') }}"
+                               autocomplete="off"
+                               required>
+
+                    </div>
+
+                {% endfor %}
+
+                <div class="note">
+                    SVXBridge provides the pseudo-terminal
+                    interfaces used for squelch detection
+                    and transmitter control within SvxLink.
+
+                    No conventional GPIO, HIDRAW or serial
+                    PTT and SQL interface is required.
+                </div>
+
+            </div>
+
+            <div class="note">
+                <strong>Configuration deployment</strong>
+
+                <p>
+                    These settings will be used to generate
+                    /etc/SVXBridge.ini and the corresponding
+                    MMDVMHost and SvxLink configuration files.
+                </p>
+
+                <p>
+                    Saving this page does not create
+                    pseudo-terminals, open UDP sockets,
+                    restart services or key the transmitter.
+                </p>
+            </div>
+
+            <div class="button-row">
+
+                <a class="button-secondary"
+                   href="{% if request.values.get('reconfigure') == '1' %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('mmdvm_fm_page') }}{% endif %}">
+                    Back
+                </a>
+
+                <button class="button-primary" type="submit">
+                    Continue
+                </button>
+
+            </div>
+
+        </form>
+    </section>
+
+    <footer class="site-footer">
+        SvxLink Software &copy; Tobias Blomberg SM0SVX<br>
+        SvxLink Configurator and Dashboard &copy; Chris Jackson G4NAB<br>
+        {{ version_info.dashboard_name }} |
+        SvxLink Package {{ version_info.package }} |
+        SvxLink {{ version_info.engine }}
+    </footer>
+</main>
+</body>
+</html>

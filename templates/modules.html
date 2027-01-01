@@ -13,7 +13,7 @@
             <img class="page-icon" src="{{ url_for('static', filename='svxlink.ico') }}" alt="SvxLink icon">
             <div class="page-heading">
                 <h1>Modules</h1>
-                <p>Select optional SvxLink modules.</p>
+                <p>Select optional SvxLink modules for FM Repeater operation.</p>
             </div>
         </div>
 
@@ -25,14 +25,19 @@
                        value="1">
             {% endif %}
             <div class="note">
-                ModuleHelp and ModuleParrot are always enabled.<br>
-                Please have your <b>EchoLink credentials</b> to hand if you wish to enable that module.<br>
-                The <b>MetarInfo module provides weather information for a configured airportlocation.<br>
-                Only Major international hubs are programmed in the table that follows,<br>
-                but if your location is not listed, you can select the nearest one. <br>
-                With a little knowledge of the SvxLink configuration file, you can alsoedit<br>
-                the airport settings<br>
-                <br>
+                ModuleHelp and ModuleParrot are always enabled during
+                FM operation.<br><br>
+
+                Please have your <b>EchoLink credentials</b> to hand
+                if you wish to enable that module.<br><br>
+
+                The <b>METAR information module</b> provides aviation
+                weather information for configured airports.
+                Select the nearest suitable airport from the
+                available regional list.<br><br>
+
+                These modules operate exclusively through SvxLink
+                and do not affect DMR operation.
             </div>
 
             <div class="option-group">
@@ -51,7 +56,7 @@
 
             <div class="button-row">
                 <a class="button-secondary"
-                   href="{% if reconfigure %}{{ url_for('reconfigure_page') }}{% elif model.node.type == 'repeater' %}{{ url_for('repeater_page') }}{% else %}{{ url_for('ident_page') }}{% endif %}">
+                   href="{% if reconfigure %}{{ url_for('reconfigure_page') }}{% else %}{{ url_for('repeater_page') }}{% endif %}">
                     Back
                 </a>
                 <button class="button-primary" type="submit">Continue</button>
